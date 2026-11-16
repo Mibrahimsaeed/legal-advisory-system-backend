@@ -11,8 +11,10 @@ from app.auth.schemas import (
     MessageResponse,
     RefreshRequest,
     RegisterRequest,
+    ResendVerificationRequest,
     ResetPasswordRequest,
     TokenResponse,
+    VerifyEmailRequest,
 )
 from app.dependencies import get_db
 from app.users.schemas import UserProfile
@@ -30,6 +32,22 @@ _revoked_tokens: set[str] = set()
 async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db)):
     user = await service.register_user(db, payload.email, payload.password, payload.full_name)
     return user
+
+
+@router.post("/verify-email", response_model=MessageResponse)
+async def verify_email(payload: VerifyEmailRequest, db: AsyncSession = Depends(get_db)):
+    """Enter the 6-digit code emailed at sign-up. Login works after this."""
+    await service.verify_email(db, payload.email, payload.code)
+    return MessageResponse(message="Your email is verified. You can log in now.")
+
+
+@router.post("/resend-verification", response_model=MessageResponse)
+async def resend_verification(payload: ResendVerificationRequest, db: AsyncSession = Depends(get_db)):
+    """Send a new sign-up code. Same answer whether or not the email exists."""
+    await service.resend_verification(db, payload.email)
+    return MessageResponse(
+        message="If this account is waiting for verification, a new code has been sent."
+    )
 
 
 @router.post("/login", response_model=TokenResponse)

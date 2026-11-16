@@ -5,6 +5,7 @@ import re
 import pytest
 
 from app.users import service as users_service
+from tests.helpers import mark_email_verified
 
 pytestmark = pytest.mark.asyncio
 
@@ -28,6 +29,7 @@ def _code(mail) -> str:
 
 async def _user(client, email):
     await client.post("/auth/register", json={"email": email, "password": PASSWORD, "full_name": "Settings User"})
+    await mark_email_verified(email)
     r = await client.post("/auth/login", json={"email": email, "password": PASSWORD})
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 

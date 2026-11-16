@@ -29,11 +29,15 @@ def _code(mail) -> str:
 
 
 async def _register(client, email=EMAIL, password=PASSWORD):
+    from tests.helpers import mark_email_verified
+
     await client.post("/auth/register", json={"email": email, "password": password})
+    await mark_email_verified(email)
 
 
 async def test_forgot_password_sends_code_and_reset_works(client, outbox):
     await _register(client)
+    outbox.clear()  # ignore the sign-up code email
     r = await client.post("/auth/forgot-password", json={"email": EMAIL})
     assert r.status_code == 200
     assert len(outbox) == 1 and outbox[0]["to"] == EMAIL
@@ -87,6 +91,7 @@ async def test_wrong_code_rejected_and_locks_after_five_attempts(client, outbox)
 async def test_resend_cooldown(client, outbox):
     email = "cooldown@example.com"
     await _register(client, email)
+    outbox.clear()  # ignore the sign-up code email
     await client.post("/auth/forgot-password", json={"email": email})
     await client.post("/auth/forgot-password", json={"email": email})
     assert len([m for m in outbox if m["to"] == email]) == 1

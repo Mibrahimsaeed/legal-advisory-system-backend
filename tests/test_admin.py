@@ -5,6 +5,7 @@ from sqlalchemy import update
 
 from app.users.models import User
 from db.session import AsyncSessionLocal
+from tests.helpers import mark_email_verified
 
 pytestmark = pytest.mark.asyncio
 PW = "adminpass123"
@@ -12,6 +13,7 @@ PW = "adminpass123"
 
 async def _login(client, email, admin=False, name="Person"):
     await client.post("/auth/register", json={"email": email, "password": PW, "full_name": name})
+    await mark_email_verified(email)
     if admin:
         async with AsyncSessionLocal() as db:
             await db.execute(update(User).where(User.email == email).values(is_admin=True))

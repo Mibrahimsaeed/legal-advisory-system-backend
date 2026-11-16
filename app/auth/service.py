@@ -20,6 +20,8 @@ async def register_user(
     db.add(user)
     await db.commit()
     await db.refresh(user)
+    # Email the sign-up code. The account can't log in until it's entered.
+    await send_verification_code(db, user)
     return user
 
 
@@ -33,6 +35,12 @@ async def authenticate_user(db: AsyncSession, email: str, password: str) -> User
 
     if not user.is_active:
         raise UnauthorizedError("This account has been deactivated")
+
+    if not user.is_email_verified:
+        raise AppException(
+            http_status.HTTP_403_FORBIDDEN,
+            "Please verify your email before logging in. Check your inbox for the code.",
+        )
 
     return user
 
@@ -68,7 +76,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import status as http_status
 
-from app.auth.models import PasswordResetCode
+from app.auth.models import EmailVerificationCode, PasswordResetCode
 from app.common.email_client import send_email
 from app.common.exceptions import AppException
 from config.settings import get_settings
@@ -174,6 +182,104 @@ async def reset_password(db: AsyncSession, email: str, code: str, new_password: 
     await db.commit()
 
 
+# ---------------------------------------------------------------------------
+# Email verification at sign-up: a 6-digit code, entered before login works.
+# ---------------------------------------------------------------------------
+
+EMAIL_CODE_MINUTES = 15
+
+
+async def _latest_open_verification(db: AsyncSession, user_id: str) -> EmailVerificationCode | None:
+    result = await db.execute(
+        select(EmailVerificationCode)
+        .where(EmailVerificationCode.user_id == user_id, EmailVerificationCode.used.is_(False))
+        .order_by(EmailVerificationCode.created_at.desc(), EmailVerificationCode.expires_at.desc())
+        .limit(1)
+    )
+    return result.scalar_one_or_none()
+
+
+async def send_verification_code(db: AsyncSession, user: User) -> None:
+    """Create a new code (older codes stop working) and email it."""
+    now = datetime.now(timezone.utc)
+
+    old = await db.execute(
+        select(EmailVerificationCode).where(
+            EmailVerificationCode.user_id == user.id, EmailVerificationCode.used.is_(False)
+        )
+    )
+    for code_row in old.scalars().all():
+        code_row.used = True
+
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    db.add(
+        EmailVerificationCode(
+            user_id=user.id,
+            code_hash=_hash_code(code),
+            expires_at=now + timedelta(minutes=EMAIL_CODE_MINUTES),
+        )
+    )
+    await db.commit()
+
+    await send_email(
+        to=user.email,
+        subject="Verify your Smart Legal Advisory email",
+        body=(
+            f"Hello{(' ' + user.full_name) if user.full_name else ''},\n\n"
+            f"Your verification code is: {code}\n\n"
+            f"It expires in {EMAIL_CODE_MINUTES} minutes. "
+            "If you didn't create this account, you can ignore this email.\n\n"
+            "Smart Legal Advisory System"
+        ),
+    )
+
+
+async def resend_verification(db: AsyncSession, email: str) -> None:
+    """
+    Send a fresh code to an unverified account. Quiet on every other case, so
+    the API never reveals which emails are registered.
+    """
+    result = await db.execute(select(User).where(User.email == email))
+    user = result.scalar_one_or_none()
+    if user is None or not user.is_active or user.is_email_verified:
+        return
+
+    # Same one-minute cooldown as the password reset emails.
+    latest = await _latest_open_verification(db, user.id)
+    if latest is not None:
+        sent_at = _as_utc(latest.created_at)
+        if (datetime.now(timezone.utc) - sent_at).total_seconds() < RESEND_COOLDOWN_SECONDS:
+            return
+
+    await send_verification_code(db, user)
+
+
+async def verify_email(db: AsyncSession, email: str, code: str) -> None:
+    invalid = AppException(http_status.HTTP_400_BAD_REQUEST, "Invalid or expired code")
+
+    result = await db.execute(select(User).where(User.email == email))
+    user = result.scalar_one_or_none()
+    if user is None or not user.is_active:
+        raise invalid
+    if user.is_email_verified:
+        return  # already verified: nothing to do
+
+    row = await _latest_open_verification(db, user.id)
+    if row is None or _as_utc(row.expires_at) < datetime.now(timezone.utc):
+        raise invalid
+
+    if not hmac.compare_digest(row.code_hash, _hash_code(code)):
+        row.attempts += 1
+        if row.attempts >= MAX_CODE_ATTEMPTS:
+            row.used = True  # too many wrong guesses: this code is dead
+        await db.commit()
+        raise invalid
+
+    user.is_email_verified = True
+    row.used = True
+    await db.commit()
+
+
 
 # ---------------------------------------------------------------------------
 # Continue with Google: verify Google's ID token, then log in or sign up.
@@ -217,12 +323,16 @@ async def login_with_google(db: AsyncSession, token: str) -> TokenResponse:
             email=email,
             hashed_password=hash_password(secrets.token_urlsafe(32)),
             full_name=info.get("name"),
+            is_email_verified=True,  # Google already verified this address
         )
         db.add(user)
         await db.commit()
         await db.refresh(user)
     elif not user.is_active:
         raise UnauthorizedError("This account has been deactivated")
+    elif not user.is_email_verified:
+        user.is_email_verified = True  # Google has now proven the address
+        await db.commit()
 
     # Same email already registered with a password: Google has proven the
     # user owns that email, so this logs into the existing account.

@@ -83,10 +83,13 @@ async def test_user_cannot_access_another_users_conversation(client, auth_header
     conversation_id = create_response.json()["id"]
 
     # Register + log in as a second, different user.
+    from tests.helpers import mark_email_verified
+
     await client.post(
         "/auth/register",
         json={"email": "otheruser@example.com", "password": "otherpassword123"},
     )
+    await mark_email_verified("otheruser@example.com")
     login_response = await client.post(
         "/auth/login", json={"email": "otheruser@example.com", "password": "otherpassword123"}
     )

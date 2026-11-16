@@ -75,7 +75,10 @@ async def test_other_user_cannot_download_or_delete(client, auth_headers):
         headers=auth_headers,
     )).json()
 
+    from tests.helpers import mark_email_verified
+
     await client.post("/auth/register", json={"email": "other.gen@example.com", "password": "otherpass123"})
+    await mark_email_verified("other.gen@example.com")
     tok = (await client.post("/auth/login", json={"email": "other.gen@example.com", "password": "otherpass123"})).json()
     other = {"Authorization": f"Bearer {tok['access_token']}"}
     assert (await client.get(f"/documents/generated/{doc['id']}/download", headers=other)).status_code == 403

@@ -106,6 +106,7 @@ async def seed() -> None:
                 hashed_password=pw,
                 full_name=name,
                 is_active=i not in (5, 13),  # two deactivated accounts for the demo
+                is_email_verified=True,  # demo accounts skip the sign-up code
                 created_at=joined,
                 updated_at=joined,
             )
