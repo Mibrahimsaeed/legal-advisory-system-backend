@@ -14,3 +14,5 @@ build/
 # Uploaded files - keep the folder structure, ignore actual uploads
 storage/documents/*
 !storage/documents/.gitkeep
+.coverage
+htmlcov/
