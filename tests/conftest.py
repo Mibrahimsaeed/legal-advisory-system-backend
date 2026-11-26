@@ -19,9 +19,17 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 # Point the app at a throwaway test database BEFORE importing app code,
 # since settings are read once at import time.
 _test_db_fd, _test_db_path = tempfile.mkstemp(suffix=".db")
-os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_test_db_path}"
+# TEST_DATABASE_URL runs the suite on another database, e.g. a throwaway Postgres
+# database (never your real one: every table is dropped at the end).
+os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or f"sqlite+aiosqlite:///{_test_db_path}"
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-not-for-production")
 os.environ["CORS_ORIGINS"] = "http://localhost:3000"
+# Most tests register and log straight in. Sign-up verification is switched on
+# by the tests that cover it (tests/test_email_verification.py).
+os.environ["EMAIL_VERIFICATION_REQUIRED"] = "false"
+# Never send real email from tests, whatever the developer's .env says.
+os.environ["BREVO_API_KEY"] = ""
+os.environ["SMTP_HOST"] = ""
 
 from app.main import app  # noqa: E402
 from app.dependencies import get_db  # noqa: E402
@@ -32,7 +40,7 @@ from db.session import AsyncSessionLocal, engine  # noqa: E402
 from app.users.models import User  # noqa: E402, F401
 from app.conversations.models import Conversation, Message  # noqa: E402, F401
 from app.documents.models import Document  # noqa: E402, F401
-from app.auth.models import PasswordResetCode  # noqa: E402, F401
+from app.auth.models import EmailVerificationCode, PasswordResetCode  # noqa: E402, F401
 from app.admin.models import AdminAuditLog  # noqa: E402, F401
 from app.generated_docs.models import GeneratedDocument  # noqa: E402, F401
 from app.billing.models import Subscription, Payment, FreeUsage  # noqa: E402, F401

@@ -11,8 +11,10 @@ from app.auth.schemas import (
     MessageResponse,
     RefreshRequest,
     RegisterRequest,
+    ResendVerificationRequest,
     ResetPasswordRequest,
     TokenResponse,
+    VerifyEmailRequest,
 )
 from app.dependencies import get_db
 from app.users.schemas import UserProfile
@@ -28,8 +30,25 @@ _revoked_tokens: set[str] = set()
 
 @router.post("/register", response_model=UserProfile, status_code=status.HTTP_201_CREATED)
 async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db)):
+    """Step 1 of sign up. Emails a 6-digit code; the account can't log in until
+    it is confirmed with /auth/verify-email."""
     user = await service.register_user(db, payload.email, payload.password, payload.full_name)
     return user
+
+
+@router.post("/verify-email", response_model=TokenResponse)
+async def verify_email(payload: VerifyEmailRequest, db: AsyncSession = Depends(get_db)):
+    """Step 2 of sign up: the code from the email. Verifies the account and logs in."""
+    return await service.verify_email(db, payload.email, payload.code)
+
+
+@router.post("/resend-verification", response_model=MessageResponse)
+async def resend_verification(payload: ResendVerificationRequest, db: AsyncSession = Depends(get_db)):
+    """Email a new sign-up code (at most one a minute). Same answer whatever the email."""
+    await service.resend_verification(db, payload.email)
+    return MessageResponse(
+        message="If this account still needs verifying, a new code has been sent."
+    )
 
 
 @router.post("/login", response_model=TokenResponse)

@@ -42,7 +42,7 @@ consultations (chat), document uploads, billing and usage limits, the admin area
 app/                  Feature code, one folder per area
   main.py             App factory: middleware, error handler, routers, /health
   dependencies.py     Shared FastAPI dependencies (current user, admin check)
-  auth/               Register, login, refresh, logout, password reset, Google sign-in
+  auth/               Register, email verification, login, refresh, logout, password reset, Google sign-in
   users/              Profile and account settings
   conversations/      Consultation threads and messages
   chat/               Legal answers (placeholder pipeline for now)
@@ -122,8 +122,10 @@ Settings are read from `.env` in the backend folder. `.env.example` lists every 
 | `MAX_UPLOAD_SIZE_MB` | No | Largest allowed upload (default 20) |
 | `CASE_LAW_DATA_DIR` | No | Folder for case-law files (default `data/case_law`) |
 | `GOOGLE_CLIENT_IDS` | No | Google sign-in client IDs. Leave empty to turn Google sign-in off. |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM` | No | Real email for password reset. **Leave empty in development:** the reset code is printed in the terminal instead. |
-| `PASSWORD_RESET_CODE_MINUTES` | No | Reset code lifetime (default 15) |
+| `BREVO_API_KEY`, `EMAIL_FROM` | No | Real email through [Brevo](https://www.brevo.com) over HTTPS. **Use this on Render's free plan**, which blocks SMTP. `EMAIL_FROM` must be a sender verified in Brevo, e.g. `Smart Legal Advisory <you@gmail.com>`. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM` | No | Real email through SMTP (used when `BREVO_API_KEY` is empty). **Leave all email settings empty in development:** codes are printed in the terminal instead. |
+| `EMAIL_VERIFICATION_REQUIRED` | No | `true` (default): new accounts must enter the 6-digit code emailed at sign up before they can log in. `false` skips this. |
+| `PASSWORD_RESET_CODE_MINUTES` | No | Lifetime of sign-up, password reset and email-change codes (default 15) |
 | `REDIS_URL` | No | Reserved for production rate limiting. Not used yet. |
 
 For PostgreSQL, change `DATABASE_URL` to the commented example in `.env.example` and start Postgres
@@ -183,6 +185,13 @@ pytest -q
 ```
 
 The tests use a temporary SQLite database. They never touch `app.db`. All tests should pass.
+
+To run the same tests on PostgreSQL, point `TEST_DATABASE_URL` at an **empty, throwaway** database
+(every table is dropped at the end, so never use your real one):
+
+```bash
+TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/legal_chatbot_test pytest
+```
 If one fails, copy the test name and the error text when you ask for help.
 
 ## Docker
@@ -217,7 +226,7 @@ All routes below are on the same server, for example `http://localhost:8000/auth
 | Prefix | Area | Routes |
 |---|---|---|
 | `/health` | Health check | `GET /health` |
-| `/auth` | Sign up, login, tokens, password reset, Google sign-in | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/google` |
+| `/auth` | Sign up, email verification, login, tokens, password reset, Google sign-in | `POST /auth/register`, `POST /auth/verify-email`, `POST /auth/resend-verification`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/google` |
 | `/users` | Your profile and account settings | `GET /users/me`, `PATCH /users/me`, `DELETE /users/me`, `POST /users/me/change-password`, `POST /users/me/change-email`, `POST /users/me/change-email/confirm` |
 | `/conversations` | Consultation threads | `POST /conversations`, `GET /conversations`, `GET /conversations/with-messages`, `GET /conversations/{id}`, `GET /conversations/{id}/messages`, `DELETE /conversations/{id}` |
 | `/chat` | Send a question and get an answer | `POST /chat/{conversation_id}/message` |
@@ -229,6 +238,20 @@ All routes below are on the same server, for example `http://localhost:8000/auth
 | `/admin/rag` | Admin only: upload legal sources | `POST /admin/rag/documents`, `GET /admin/rag/jobs/{job_id}` |
 
 Most routes need a login token: send `Authorization: Bearer <access_token>`.
+
+### Sign up with email verification
+
+1. `POST /auth/register` with `{"email", "password", "full_name"}` returns `201` and the profile
+   (`"is_email_verified": false`). A 6-digit code is emailed.
+2. `POST /auth/verify-email` with `{"email", "code"}` returns login tokens, like `/auth/login`.
+3. `POST /auth/resend-verification` with `{"email"}` sends a new code (at most one a minute). Only the
+   newest code works.
+
+Rules: codes expire after 15 minutes, and 5 wrong tries cancel a code. Until the email is verified,
+`POST /auth/login` with the right password returns **`403`** (a wrong password is still `401`).
+Registering again with an unverified email returns `409` saying it is waiting for verification.
+Resetting the password with an emailed code, or signing in with Google, also counts as verifying.
+Accounts created before this feature are already marked verified.
 
 Free plan: 6 questions, then a 6 hour wait. The server enforces this and returns HTTP 402 when the
 limit is reached.
@@ -245,7 +268,8 @@ limit is reached.
 | `Address already in use` on port 8000 | Another API is still running | Stop it, or use another port: `uvicorn app.main:app --port 8001` |
 | Browser says CORS error | Web app address missing from `CORS_ORIGINS` | Add it in `.env`, then restart the API |
 | `alembic upgrade head` fails on a Postgres URL | Postgres is not running | `docker compose -f docker/docker-compose.yml up postgres -d` |
-| Reset code never arrives | SMTP is empty in development | Look in the API terminal for the printed code |
+| Sign-up or reset code never arrives | No email service set (normal in development) | Look in the API terminal (on Render: the Logs tab) for the printed code |
+| Code never arrives on Render, logs show `verification_email_failed` | Brevo key or sender is wrong, or SMTP is blocked on the free plan | Set `BREVO_API_KEY`, and set `EMAIL_FROM` to a sender verified in Brevo |
 | `401 Unauthorized` after a while | Access token expired | The web app refreshes it automatically. Otherwise log in again. |
 
 ## Current limits
@@ -256,4 +280,5 @@ limit is reached.
 - **Checkout is a demo.** It activates the plan without charging a card.
 - **Legal sources uploaded by admins are stored and tracked, but not yet indexed** for search.
 - **Redis is not used yet.** Rate limits are in memory, so they reset when the server restarts.
-- **Password reset codes are printed to the terminal** unless real SMTP settings are added.
+- **Email codes (sign up, password reset, email change) are printed to the terminal** unless Brevo or SMTP
+  settings are added.

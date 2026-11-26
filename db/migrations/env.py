@@ -14,7 +14,7 @@ from db.base import Base
 from app.users.models import User, EmailChangeCode  # noqa: F401
 from app.conversations.models import Conversation, Message  # noqa: F401
 from app.documents.models import Document  # noqa: F401
-from app.auth.models import PasswordResetCode  # noqa: F401
+from app.auth.models import EmailVerificationCode, PasswordResetCode  # noqa: F401
 from app.admin.models import AdminAuditLog  # noqa: F401
 from app.generated_docs.models import GeneratedDocument  # noqa: F401
 from app.billing.models import Subscription, Payment, FreeUsage  # noqa: F401

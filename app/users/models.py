@@ -19,6 +19,9 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(default=True)
     # Admins can open the web dashboard. Set with: python3 scripts/make_admin.py <email>
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    # Set once the user enters the 6-digit code emailed at sign up (or proves the
+    # address another way: password reset code, Google sign-in).
+    is_email_verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

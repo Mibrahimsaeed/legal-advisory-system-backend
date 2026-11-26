@@ -44,7 +44,16 @@ class Settings(BaseSettings):
     smtp_user: str | None = None
     smtp_password: str | None = None
     email_from: str | None = None
-    password_reset_code_minutes: int = 15
+    password_reset_code_minutes: int = 15  # also used for signup and email-change codes
+
+    # Brevo (https://www.brevo.com) sends email over HTTPS, which works on hosts
+    # that block SMTP (e.g. Render's free plan). When set, it is used instead of
+    # SMTP. EMAIL_FROM must then be a sender address verified in Brevo.
+    brevo_api_key: str | None = None
+
+    # New accounts must confirm their email with a 6-digit code before they can
+    # log in. Set to false to skip this (e.g. a demo with no email set up).
+    email_verification_required: bool = True
 
     # Google sign-in: comma-separated OAuth client IDs (web, android, ios)
     # from Google Cloud Console. Empty = Google sign-in disabled.
