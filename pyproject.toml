@@ -1,37 +1,38 @@
 [project]
 name = "legal-chatbot-api"
-version = "0.1.0"
+version = "0.2.0"
 description = "Backend API for the Smart Legal Advisory System (FYDP)"
-requires-python = ">=3.10"
+requires-python = ">=3.11,<3.14"
+# Ranges allow patch/minor updates within a major version. The exact versions
+# that are tested and deployed (with hashes) are in requirements-lock.txt;
+# regenerate it with:  pip-compile --generate-hashes --strip-extras -o requirements-lock.txt pyproject.toml
 dependencies = [
-    "fastapi>=0.111.0",
-    "uvicorn[standard]>=0.30.0",
-    "pydantic>=2.7.0",
-    "email-validator>=2.0.0",  # needed by pydantic EmailStr
-    "pydantic-settings>=2.3.0",
-    "sqlalchemy[asyncio]>=2.0.30",
-    "asyncpg>=0.29.0",
-    "aiosqlite>=0.20.0",
-    "alembic>=1.13.0",
-    "structlog>=24.1.0",
-    "python-dotenv>=1.0.0",
-    "redis>=5.0.0",
-    "passlib[bcrypt]>=1.7.4",
-    "bcrypt>=4.0.1,<5",  # passlib 1.7.4 breaks with bcrypt 5
-    "python-jose[cryptography]>=3.3.0",
-    "python-multipart>=0.0.9",
-    "pypdf>=4.2.0",
-    "python-docx>=1.1.0",
-    "reportlab>=4.0.0",
-    "google-auth>=2.29.0",
-    "requests>=2.31.0",
+    "fastapi>=0.115,<1",
+    "uvicorn[standard]>=0.30,<1",
+    "pydantic>=2.7,<3",
+    "email-validator>=2.0,<3",  # needed by pydantic EmailStr
+    "pydantic-settings>=2.3,<3",
+    "sqlalchemy[asyncio]>=2.0.30,<3",
+    "asyncpg>=0.29,<1",
+    "aiosqlite>=0.20,<1",
+    "alembic>=1.13,<2",
+    "structlog>=24.1,<27",
+    "bcrypt>=4.1,<5",
+    "PyJWT>=2.9,<3",
+    "python-multipart>=0.0.18,<1",
+    "pypdf>=5.0,<7",
+    "python-docx>=1.1,<2",
+    "reportlab>=4.0,<5",
+    "google-auth>=2.29,<3",
+    "requests>=2.32,<3",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.2.0",
-    "pytest-asyncio>=0.23.0",
-    "httpx>=0.27.0",
+    "pytest>=8.2,<10",
+    "pytest-asyncio>=0.24,<2",
+    "pytest-cov>=5,<8",
+    "httpx>=0.27,<1",
 ]
 
 [tool.pytest.ini_options]
@@ -41,6 +42,15 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 pythonpath = ["."]  # lets plain `pytest` import app/, config/, db/ without installing the project
+filterwarnings = [
+    # Starlette's TestClient (WebSocket tests only) suggests a package we don't need.
+    "ignore:Using `httpx` with `starlette.testclient`",
+]
+
+[tool.coverage.run]
+source = ["app", "config", "db"]
+concurrency = ["greenlet", "thread"]  # SQLAlchemy's async layer runs on greenlets
+omit = ["db/migrations/*"]
 
 [tool.setuptools.packages.find]
 include = ["app*", "config*", "db*"]
