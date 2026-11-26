@@ -1,12 +1,10 @@
 """Admin dashboard API: access control, privacy, and actions."""
 
-import pytest
 from sqlalchemy import update
 
 from app.users.models import User
 from db.session import AsyncSessionLocal
 
-pytestmark = pytest.mark.asyncio
 PW = "adminpass123"
 
 
@@ -86,7 +84,7 @@ async def test_system_status(client):
 
 
 def test_topic_classifier_uses_whole_words():
-    from app.admin.service import classify_topic
+    from app.admin.topics import classify_topic
 
     assert classify_topic("My employer fired me without notice") == "Labour & employment"
     assert classify_topic("Police refused to register my FIR") == "Criminal law"

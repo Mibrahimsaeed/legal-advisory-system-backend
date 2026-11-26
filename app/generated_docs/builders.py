@@ -13,7 +13,7 @@ A block is a (kind, text) pair:
 from __future__ import annotations
 
 import io
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from xml.sax.saxutils import escape
 
 BRAND = "Smart Legal Advisory System"
@@ -34,8 +34,12 @@ def build(blocks: list[Block], file_format: str) -> bytes:
     raise ValueError(f"Unsupported format: {file_format}")
 
 
+# The app's users are in Pakistan; servers (Render) run on UTC.
+PAKISTAN_TIME = timezone(timedelta(hours=5), "PKT")
+
+
 def generated_on_line() -> str:
-    return "Generated on " + datetime.now().strftime("%d %B %Y, %I:%M %p")
+    return "Generated on " + datetime.now(PAKISTAN_TIME).strftime("%d %B %Y, %I:%M %p PKT")
 
 
 # ---------------------------------------------------------------- PDF

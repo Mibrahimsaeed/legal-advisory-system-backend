@@ -4,18 +4,22 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, UploadFile,
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import get_current_admin, get_db
+from app.documents.upload import read_limited
 from app.rag import service
+from app.rag.models import RagDocument
 from app.rag.schemas import RagDocumentType, RagJobOut, RagSubmissionOut
 from app.users.models import User
 
 router = APIRouter(dependencies=[Depends(get_current_admin)])
 
+MAX_TEXT_FIELD = 200_000  # pasted statute text
 
-def _job(doc) -> dict:
-    return {
-        "job_id": doc.id, "status": doc.status, "title": doc.title, "document_type": doc.document_type,
-        "submitted_at": doc.created_at, "completed_at": doc.completed_at, "error_message": doc.error_message,
-    }
+
+def _job(doc: RagDocument) -> RagJobOut:
+    return RagJobOut(
+        job_id=doc.id, status=doc.status, title=doc.title, document_type=doc.document_type,
+        submitted_at=doc.created_at, completed_at=doc.completed_at, error_message=doc.error_message,
+    )
 
 
 @router.post("/documents", response_model=RagSubmissionOut, status_code=status.HTTP_202_ACCEPTED)
@@ -26,30 +30,30 @@ async def submit_document(
     jurisdiction: str = Form("", max_length=120),
     year: str = Form("", max_length=10),
     category: str = Form("", max_length=120),
-    description: str = Form(""),
+    description: str = Form("", max_length=5000),
     source: str = Form("", max_length=255),
-    content: str = Form(""),
+    content: str = Form("", max_length=MAX_TEXT_FIELD),
     file: UploadFile | None = File(None),
     admin: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    file_bytes = await file.read() if file is not None and file.filename else None
+    file_bytes = await read_limited(file) if file is not None and file.filename else None
     doc = await service.submit_document(
         db,
         admin.id,
         {
-            "title": title.strip(), "document_type": document_type, "jurisdiction": jurisdiction.strip(),
-            "year": year.strip(), "category": category.strip(), "description": description.strip(),
-            "source": source.strip(),
-        } | {"content": content},
+            "title": title, "document_type": document_type, "jurisdiction": jurisdiction,
+            "year": year, "category": category, "description": description, "source": source,
+        },
+        content,
         file.filename if file_bytes else None,
         file_bytes,
     )
     background.add_task(service.process_job, doc.id, file_bytes)
-    return {
-        "job_id": doc.id, "title": doc.title, "document_type": doc.document_type,
-        "jurisdiction": doc.jurisdiction, "submitted_at": doc.created_at,
-    }
+    return RagSubmissionOut(
+        job_id=doc.id, title=doc.title, document_type=doc.document_type,
+        jurisdiction=doc.jurisdiction, submitted_at=doc.created_at,
+    )
 
 
 @router.get("/jobs/{job_id}", response_model=RagJobOut)

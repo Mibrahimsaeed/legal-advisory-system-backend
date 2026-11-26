@@ -1,15 +1,16 @@
 """
-Interface to the AI/RAG pipeline (built separately by the AI/ML team members,
+Seam to the AI/RAG pipeline (built separately by the AI/ML team members,
 covering the knowledge graph, embeddings, and retrieval).
 
-This module currently returns a simulated answer so the rest of the chat
-system (history, storage, API contract) can be built and tested without
-waiting for the real pipeline. When the real pipeline is ready, only the
-bodies of `query()` and `ingest()` need to change — their signatures and
-return types should stay the same so nothing else in the app needs to be touched.
+The app talks to whatever get_pipeline() returns. Today that is
+SimulatedPipeline, so the rest of the chat system (history, storage, quota,
+API contract) can be built and tested without the real pipeline. To connect
+the real one, write a class with the same three methods and return it from
+build_pipeline(); nothing else in the app changes.
 """
 
 from dataclasses import dataclass, field
+from typing import Protocol
 
 from app.chat.answer import AnswerSegment, LegalAnswer
 
@@ -23,39 +24,58 @@ class AnswerResult:
     structured: LegalAnswer | None = None
 
 
-async def query(question: str, context_docs: list[str], history: list[dict]) -> AnswerResult:
-    """
-    question: the user's latest message
-    context_docs: extracted text from any documents attached to this query
-    history: prior conversation turns, as [{"role": ..., "content": ...}, ...]
+class Pipeline(Protocol):
+    async def query(self, question: str, context_docs: list[str], history: list[dict]) -> AnswerResult:
+        """question: the user's latest message; context_docs: text of attached documents;
+        history: prior turns as [{"role": ..., "content": ...}, ...] (oldest first)."""
+        ...
 
-    Returns an AnswerResult. Currently simulated — see module docstring.
-    """
-    # --- SIMULATED RESPONSE (Phase 5) ---
-    # Replace this block with a real call into the GraphRAG / agentic
-    # reasoning pipeline once it exists. Keep the function signature the same.
-    # No statutes or cases are invented here: the structured answer carries the
-    # placeholder text only, with empty law/case/source lists.
-    context_note = f" (using {len(context_docs)} attached document(s))" if context_docs else ""
-    simulated_content = (
-        f"[Simulated response] I received your question: \"{question}\"{context_note}. "
-        "This is a placeholder answer used to validate the chat workflow end-to-end. "
-        "Once the AI/RAG pipeline is connected, this will be replaced with a real, "
-        "grounded legal answer."
-    )
-    structured = LegalAnswer(
-        issue=question.strip()[:300],
-        analysis=[AnswerSegment(text=simulated_content)],
-    )
-    return AnswerResult(content=simulated_content, sources=[], structured=structured)
+    async def ingest(self, title: str, text: str, metadata: dict) -> None:
+        """Add a legal source (statute, act, ordinance, regulation) to the knowledge base."""
+        ...
+
+    def status(self) -> dict:
+        """{"status": "ok" | "simulated" | "error", "detail": str} for the admin system page."""
+        ...
 
 
-async def ingest(title: str, text: str, metadata: dict) -> None:
-    """
-    Add a legal source document (statute, act, ordinance, regulation) to the
-    pipeline's knowledge base: chunking, embeddings, graph linking.
+class SimulatedPipeline:
+    """Placeholder answers. No statutes or cases are invented: the structured
+    answer carries the placeholder text only, with empty law/case/source lists."""
 
-    Currently a no-op placeholder, so admins can upload sources and track
-    their status, but nothing is indexed until the AI/ML team implements this.
-    """
-    return None
+    async def query(self, question: str, context_docs: list[str], history: list[dict]) -> AnswerResult:
+        context_note = f" (using {len(context_docs)} attached document(s))" if context_docs else ""
+        content = (
+            f"[Simulated response] I received your question: \"{question}\"{context_note}. "
+            "This is a placeholder answer used to validate the chat workflow end-to-end. "
+            "Once the AI/RAG pipeline is connected, this will be replaced with a real, "
+            "grounded legal answer."
+        )
+        structured = LegalAnswer(issue=question.strip()[:300], analysis=[AnswerSegment(text=content)])
+        return AnswerResult(content=content, sources=[], structured=structured)
+
+    async def ingest(self, title: str, text: str, metadata: dict) -> None:
+        # Nothing is indexed until the AI/ML team implements ingestion.
+        return None
+
+    def status(self) -> dict:
+        return {"status": "simulated", "detail": "Placeholder answers until the GraphRAG pipeline is connected"}
+
+
+def build_pipeline() -> Pipeline:
+    return SimulatedPipeline()
+
+
+_pipeline: Pipeline | None = None
+
+
+def get_pipeline() -> Pipeline:
+    global _pipeline
+    if _pipeline is None:
+        _pipeline = build_pipeline()
+    return _pipeline
+
+
+def set_pipeline(pipeline: Pipeline | None) -> None:
+    global _pipeline
+    _pipeline = pipeline

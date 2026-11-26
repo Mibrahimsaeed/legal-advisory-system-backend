@@ -13,7 +13,7 @@ class Subscription(Base):
     __tablename__ = "subscriptions"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"), unique=True, nullable=False)
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False)
     plan_id: Mapped[str] = mapped_column(String(20), nullable=False)  # monthly | quarterly
     status: Mapped[str] = mapped_column(String(20), default="active")
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -39,6 +39,6 @@ class FreeUsage(Base):
 
     __tablename__ = "free_usage"
 
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     used: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     limit_reached_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

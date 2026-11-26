@@ -16,10 +16,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from sqlalchemy import select  # noqa: E402
 
+from db.models import User  # noqa: E402  (imports every model)
 from db.session import AsyncSessionLocal  # noqa: E402
-from app.users.models import User  # noqa: E402
-import app.conversations.models  # noqa: E402,F401
-import app.documents.models  # noqa: E402,F401
 
 
 async def main(email: str, remove: bool) -> int:

@@ -1,11 +1,26 @@
+"""
+Signing and checking JWTs (PyJWT, HS256 only).
+
+Every token carries: sub (user id), type (access | refresh), ver (the user's
+token_version), jti (unique id), iss, aud, iat, exp. decode_token() pins the
+algorithm, issuer and audience, and requires all of them.
+"""
+
+import uuid
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 
-from jose import JWTError, jwt
+import jwt as pyjwt
 
 from config.settings import get_settings
 
-settings = get_settings()
+ISSUER = "smart-legal-advisory-api"
+AUDIENCE = "smart-legal-advisory-app"
+_REQUIRED = ["sub", "type", "ver", "jti", "iss", "aud", "iat", "exp"]
+
+
+class TokenError(Exception):
+    """The token is malformed, tampered with, expired or of the wrong kind."""
 
 
 class TokenType(str, Enum):
@@ -13,37 +28,47 @@ class TokenType(str, Enum):
     REFRESH = "refresh"
 
 
-def _create_token(subject: str, token_type: TokenType, expires_delta: timedelta) -> str:
+def create_token(
+    user_id: str, token_type: TokenType, token_version: int, jti: str | None = None
+) -> tuple[str, str, datetime]:
+    """Returns (token, jti, expires_at)."""
+    settings = get_settings()
     now = datetime.now(timezone.utc)
+    lifetime = (
+        timedelta(minutes=settings.access_token_expire_minutes)
+        if token_type is TokenType.ACCESS
+        else timedelta(days=settings.refresh_token_expire_days)
+    )
+    jti = jti or str(uuid.uuid4())
     payload = {
-        "sub": subject,        # the user id this token belongs to
+        "sub": user_id,
         "type": token_type.value,
+        "ver": token_version,
+        "jti": jti,
+        "iss": ISSUER,
+        "aud": AUDIENCE,
         "iat": now,
-        "exp": now + expires_delta,
+        "exp": now + lifetime,
     }
-    return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    token = pyjwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    return token, jti, now + lifetime
 
 
-def create_access_token(user_id: str) -> str:
-    """Short-lived token sent with every request to prove who the user is."""
-    return _create_token(
-        user_id, TokenType.ACCESS, timedelta(minutes=settings.access_token_expire_minutes)
-    )
-
-
-def create_refresh_token(user_id: str) -> str:
-    """Long-lived token used only to get a new access token, without logging in again."""
-    return _create_token(
-        user_id, TokenType.REFRESH, timedelta(days=settings.refresh_token_expire_days)
-    )
-
-
-def decode_token(token: str) -> dict:
-    """
-    Verify a token's signature and expiry, and return its payload.
-    Raises jose.JWTError if the token is invalid, tampered with, or expired.
-    """
+def decode_token(token: str, expected_type: TokenType) -> dict:
+    settings = get_settings()
     try:
-        return jwt.decode(token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
-    except JWTError as e:
-        raise JWTError(f"Invalid or expired token: {e}") from e
+        payload = pyjwt.decode(
+            token,
+            settings.jwt_secret_key,
+            algorithms=[settings.jwt_algorithm],
+            audience=AUDIENCE,
+            issuer=ISSUER,
+            options={"require": _REQUIRED},
+        )
+    except pyjwt.PyJWTError as exc:
+        raise TokenError(str(exc)) from exc
+    if payload.get("type") != expected_type.value:
+        raise TokenError(f"Not an {expected_type.value} token")
+    if not isinstance(payload.get("ver"), int):
+        raise TokenError("Malformed token version")
+    return payload

@@ -4,22 +4,9 @@ import re
 
 import pytest
 
-from app.users import service as users_service
-
 pytestmark = pytest.mark.asyncio
 
 PASSWORD = "settingspass123"
-
-
-@pytest.fixture
-def outbox(monkeypatch):
-    sent = []
-
-    async def fake_send_email(to, subject, body):
-        sent.append({"to": to, "subject": subject, "body": body})
-
-    monkeypatch.setattr(users_service, "send_email", fake_send_email)
-    return sent
 
 
 def _code(mail) -> str:
@@ -45,6 +32,7 @@ async def test_change_password(client):
     assert r.status_code == 200
     assert (await client.post("/auth/login", json={"email": email, "password": PASSWORD})).status_code == 401
     assert (await client.post("/auth/login", json={"email": email, "password": "newpass1234"})).status_code == 200
+    assert (await client.get("/users/me", headers=h)).status_code == 401  # old session ended
 
 
 async def test_change_email_full_flow(client, outbox):
@@ -58,7 +46,7 @@ async def test_change_email_full_flow(client, outbox):
     r = await client.post("/users/me/change-email/confirm", headers=h, json={"code": code})
     assert r.status_code == 200 and r.json()["email"] == new
     assert outbox[-1]["to"] == old  # old address is notified
-    assert (await client.get("/users/me", headers=h)).json()["email"] == new
+    assert (await client.get("/users/me", headers=h)).status_code == 401  # every session ended
     assert (await client.post("/auth/login", json={"email": new, "password": PASSWORD})).status_code == 200
     assert (await client.post("/auth/login", json={"email": old, "password": PASSWORD})).status_code == 401
 

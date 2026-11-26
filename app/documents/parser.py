@@ -1,41 +1,56 @@
 """
-Extracts plain text from uploaded documents so it can later be fed into
-the AI/RAG pipeline. Kept intentionally simple and dependency-light for
-now; swap in a more robust library (e.g. pypdf, python-docx) as needed
-once the real pipeline is being built.
+Extracts plain text from uploaded documents (PDF, Word .docx, plain text) so
+it can be fed into the AI/RAG pipeline.
+
+Parsing is CPU-bound and runs in a worker thread (extract_text_async), so a
+large or hostile file can't freeze the server. A .docx is a zip file: its
+uncompressed size is checked first, so a "zip bomb" is refused before it is
+expanded.
 """
+
+import asyncio
+import io
+import zipfile
+
+from app.common.exceptions import UnsupportedMediaTypeError
+from app.common.text import strip_nul
+from app.documents.file_types import DOCX, PDF, TXT
+
+MAX_DOCX_UNCOMPRESSED = 100 * 1024 * 1024
+MAX_TEXT_CHARS = 2_000_000  # far more than any prompt can use
+
+
+def _check_docx_size(file_bytes: bytes) -> None:
+    with zipfile.ZipFile(io.BytesIO(file_bytes)) as archive:
+        if sum(info.file_size for info in archive.infolist()) > MAX_DOCX_UNCOMPRESSED:
+            raise UnsupportedMediaTypeError("This Word file expands to an unreasonable size and can't be read.")
 
 
 def extract_text(file_bytes: bytes, mime_type: str) -> str:
-    if mime_type == "text/plain":
-        try:
-            return file_bytes.decode("utf-8", errors="ignore")
-        except Exception:
-            return ""
-
-    if mime_type == "application/pdf":
+    """Plain text of the document ("" when no text can be read)."""
+    text = ""
+    if mime_type == TXT:
+        text = file_bytes.decode("utf-8", errors="ignore")
+    elif mime_type == PDF:
         try:
             from pypdf import PdfReader
-            import io
 
             reader = PdfReader(io.BytesIO(file_bytes))
-            return "\n".join(page.extract_text() or "" for page in reader.pages)
-        except ImportError:
-            # pypdf not installed yet — return empty rather than crashing the upload.
-            return ""
+            text = "\n".join(page.extract_text() or "" for page in reader.pages)
         except Exception:
-            return ""
-
-    if mime_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+            text = ""
+    elif mime_type == DOCX:
+        _check_docx_size(file_bytes)
         try:
             from docx import Document
-            import io
 
             doc = Document(io.BytesIO(file_bytes))
-            return "\n".join(p.text for p in doc.paragraphs)
-        except ImportError:
-            return ""
+            text = "\n".join(p.text for p in doc.paragraphs)
         except Exception:
-            return ""
+            text = ""
+    # Postgres can't store NUL characters (SQLite can), and they carry no meaning.
+    return strip_nul(text)[:MAX_TEXT_CHARS]
 
-    return ""
+
+async def extract_text_async(file_bytes: bytes, mime_type: str) -> str:
+    return await asyncio.to_thread(extract_text, file_bytes, mime_type)
