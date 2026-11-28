@@ -32,5 +32,5 @@ def clean_filename(name: str | None, max_length: int = 255, fallback: str = "doc
 
 
 def strip_nul(text: str) -> str:
-    """Postgres text columns cannot hold NUL characters (SQLite can)."""
+    """Postgres text columns cannot hold NUL characters."""
     return text.replace("\x00", "")

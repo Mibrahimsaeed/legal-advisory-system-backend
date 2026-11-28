@@ -6,7 +6,7 @@ def utcnow() -> datetime:
 
 
 def as_utc(dt: datetime | None) -> datetime | None:
-    """SQLite returns naive datetimes; Postgres returns aware ones. Treat naive as UTC."""
+    """Make sure a datetime carries a timezone (treat a naive one as UTC)."""
     if dt is None:
         return None
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)

@@ -44,15 +44,7 @@ REDUNDANT_INDEXES = [
 ]
 
 
-def _is_postgres() -> bool:
-    return op.get_bind().dialect.name == "postgresql"
-
-
 def _replace_foreign_keys(on_delete: bool) -> None:
-    # SQLite cannot alter foreign keys in place and is not a production
-    # database here; its test schema comes straight from the models.
-    if not _is_postgres():
-        return
     for table, column, referred, action in FOREIGN_KEYS:
         name = f"{table}_{column}_fkey"
         op.drop_constraint(name, table, type_="foreignkey")

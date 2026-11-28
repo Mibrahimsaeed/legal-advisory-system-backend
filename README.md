@@ -30,7 +30,7 @@ consultations (chat), document uploads, billing and usage limits, the admin area
 |---|---|
 | FastAPI | HTTP API and routing |
 | SQLAlchemy 2 (async) + Alembic | Database access and schema migrations |
-| PostgreSQL 16 (SQLite only for a quick try and as a test fallback) | Database |
+| PostgreSQL 16 | Database (the only one; local, tests, CI and Render all use it) |
 | pydantic / pydantic-settings | Request validation and reading `.env` |
 | bcrypt + PyJWT | Password hashing and JWT login tokens |
 | pypdf, python-docx | Text extraction from uploaded PDF and Word files |
@@ -115,8 +115,7 @@ curl http://localhost:8000/health
 Interactive API docs are at <http://localhost:8000/docs> while `APP_ENV=development`.
 
 **Important:** `.env` is never stored in git. Every new clone needs its own `.env` and database.
-To try the API without Docker, set `DATABASE_URL=sqlite+aiosqlite:///./app.db` instead; SQLite is fine
-for a quick look but production and the tests in CI use PostgreSQL.
+PostgreSQL is the only supported database: the app refuses to start with any other `DATABASE_URL`.
 
 ## Environment variables
 
@@ -204,15 +203,15 @@ The real check runs on PostgreSQL, through the migrations. Create a **throwaway*
 
 ```bash
 docker exec legal-chatbot-postgres createdb -U postgres legal_chatbot_test    # once
-TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/legal_chatbot_test pytest -q -p no:logging
+pytest -q -p no:logging
 ```
 
-Without `TEST_DATABASE_URL`, `pytest -q` uses a temporary SQLite file (quick, but it cannot catch
-PostgreSQL-only problems). Add `--cov` for a coverage report. Email goes to an in-memory outbox and
-uploads to a temporary folder, so tests never send mail or touch your files.
+To use another database, set `TEST_DATABASE_URL` (its name must contain `test`). Add `--cov`
+for a coverage report. Email goes to an in-memory outbox and uploads to a temporary folder, so tests never
+send mail or touch your files.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs, on every pull request: migrations up, `alembic check`,
-migrations down and up again, the tests on PostgreSQL with coverage, and the tests on SQLite.
+migrations down and up again, then the tests on PostgreSQL with coverage.
 If one fails, copy the test name and the error text when you ask for help.
 
 ## Docker

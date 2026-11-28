@@ -341,7 +341,7 @@ async def test_admin_system_page_reports_each_service(client, make_user):
 # ------------------------------------------------------------------ settings
 
 def _settings(**overrides) -> Settings:
-    base = {"database_url": "sqlite+aiosqlite:///x.db", "jwt_secret_key": "k" * 48, "app_env": "production",
+    base = {"database_url": "postgresql+asyncpg://u:p@localhost:5432/x", "jwt_secret_key": "k" * 48, "app_env": "production",
             "cors_origins": "https://app.example.com"}
     return Settings(_env_file=None, **(base | overrides))
 

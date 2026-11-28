@@ -128,10 +128,13 @@ class Settings(BaseSettings):
             if url.startswith(prefix):
                 url = "postgresql+asyncpg://" + url[len(prefix):]
                 break
-        if url.startswith("postgresql+asyncpg://"):
-            # asyncpg spells libpq's sslmode=require as ssl=require.
-            url = url.replace("sslmode=", "ssl=")
-        return url
+        if not url.startswith("postgresql+asyncpg://"):
+            raise ValueError(
+                "DATABASE_URL must be a PostgreSQL URL, e.g. "
+                "postgresql+asyncpg://postgres:postgres@localhost:5432/legal_chatbot (PostgreSQL is the only database)"
+            )
+        # asyncpg spells libpq's sslmode=require as ssl=require.
+        return url.replace("sslmode=", "ssl=")
 
     @model_validator(mode="after")
     def _safe_for_environment(self) -> "Settings":

@@ -13,7 +13,7 @@ import random
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import case, delete
-from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.common.exceptions import RateLimitedError
@@ -48,8 +48,6 @@ class DbRateLimiter:
             int(now.timestamp()) // window_seconds * window_seconds, tz=timezone.utc
         )
         async with self._session_factory() as db:
-            dialect = db.bind.dialect.name
-            insert = postgresql.insert if dialect == "postgresql" else sqlite.insert
             stmt = insert(RateLimitCounter).values(key=key, window_start=window_start, count=1)
             stmt = stmt.on_conflict_do_update(
                 index_elements=[RateLimitCounter.key],

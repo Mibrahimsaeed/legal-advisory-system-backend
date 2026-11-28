@@ -16,7 +16,7 @@ import secrets
 from datetime import timedelta
 
 from sqlalchemy import and_, case, select, update
-from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.billing.models import FreeUsage, Payment, Subscription
@@ -134,7 +134,6 @@ async def reserve_question(db: AsyncSession, user_id: str) -> bool:
     if await get_subscription(db, user_id) is not None:
         return False
     now = utcnow()
-    insert = postgresql.insert if db.bind.dialect.name == "postgresql" else sqlite.insert
     await db.execute(insert(FreeUsage).values(user_id=user_id, used=0).on_conflict_do_nothing())
     # The waiting period is over: start a new allowance.
     await db.execute(

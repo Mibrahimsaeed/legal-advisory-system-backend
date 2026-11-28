@@ -2,12 +2,11 @@
 Shared pytest fixtures.
 
 Database
-- With TEST_DATABASE_URL (a throwaway Postgres database whose name contains
-  "test"), the schema is built by running the real Alembic migrations, so the
-  tests also prove the migrations match the models. CI always runs this way.
-- Without it, a temporary SQLite file is used, built from the models, with
-  foreign keys switched on.
-Every test starts with empty tables.
+PostgreSQL only: TEST_DATABASE_URL, or by default the local
+postgresql+asyncpg://postgres:postgres@localhost:5432/legal_chatbot_test.
+Its name must contain "test" (every table is wiped). The schema is built by
+running the real Alembic migrations, so the tests also prove the migrations
+match the models. Every test starts with empty tables.
 
 Outside services are replaced once, here: email goes to an in-memory outbox
 (`outbox` fixture), uploaded files to a temp folder. The AI pipeline is the
@@ -30,10 +29,11 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # --- Configure the app BEFORE importing it: settings are read at import time.
 _tmp = tempfile.TemporaryDirectory(prefix="legal-api-tests-")
-_TEST_PG_URL = os.environ.get("TEST_DATABASE_URL")
-if _TEST_PG_URL and "test" not in _TEST_PG_URL.rsplit("/", 1)[-1]:
+DEFAULT_TEST_DB = "postgresql+asyncpg://postgres:postgres@localhost:5432/legal_chatbot_test"
+_TEST_PG_URL = os.environ.get("TEST_DATABASE_URL") or DEFAULT_TEST_DB
+if "test" not in _TEST_PG_URL.rsplit("/", 1)[-1]:
     raise RuntimeError("TEST_DATABASE_URL must name a throwaway database containing 'test': every table is wiped.")
-os.environ["DATABASE_URL"] = _TEST_PG_URL or f"sqlite+aiosqlite:///{_tmp.name}/test.db"
+os.environ["DATABASE_URL"] = _TEST_PG_URL
 os.environ["APP_ENV"] = "test"
 os.environ["DEBUG"] = "false"
 os.environ["BCRYPT_ROUNDS"] = "4"  # fast hashing; production uses 12
@@ -62,13 +62,19 @@ def _prepare_postgres(url: str) -> None:
             await conn.execute(text("CREATE SCHEMA public"))
         await engine.dispose()
 
-    asyncio.run(reset())
+    try:
+        asyncio.run(reset())
+    except Exception as exc:
+        raise RuntimeError(
+            f"Can't reach the test database ({url.rsplit('@', 1)[-1]}): {exc}\n"
+            "Start PostgreSQL and create it once with:\n"
+            "  docker exec legal-chatbot-postgres createdb -U postgres legal_chatbot_test"
+        ) from None
     subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=ROOT, env=os.environ.copy(), check=True,
                    capture_output=True)
 
 
-if _TEST_PG_URL:
-    _prepare_postgres(os.environ["DATABASE_URL"])
+_prepare_postgres(os.environ["DATABASE_URL"])
 
 from app.auth import google  # noqa: E402
 from app.common import email_client, storage_client  # noqa: E402
@@ -82,9 +88,6 @@ PASSWORD = "testpassword123"
 
 @pytest_asyncio.fixture(scope="session", autouse=True)
 async def _schema():
-    if engine.dialect.name == "sqlite":
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
     yield
     await engine.dispose()
     _tmp.cleanup()
@@ -95,11 +98,7 @@ async def _clean_state():
     """Empty every table and reset the swapped-out services before each test."""
     tables = [t.name for t in reversed(Base.metadata.sorted_tables)]
     async with engine.begin() as conn:
-        if engine.dialect.name == "postgresql":
-            await conn.exec_driver_sql(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE")
-        else:
-            for name in tables:
-                await conn.exec_driver_sql(f"DELETE FROM {name}")
+        await conn.exec_driver_sql(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE")
     email_client.set_mailer(InMemoryMailer())
     storage_client.set_storage(None)
     google.set_verifier(None)

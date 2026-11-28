@@ -48,7 +48,7 @@ def extract_text(file_bytes: bytes, mime_type: str) -> str:
             text = "\n".join(p.text for p in doc.paragraphs)
         except Exception:
             text = ""
-    # Postgres can't store NUL characters (SQLite can), and they carry no meaning.
+    # Postgres can't store NUL characters, and they carry no meaning.
     return strip_nul(text)[:MAX_TEXT_CHARS]
 
 
