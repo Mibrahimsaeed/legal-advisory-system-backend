@@ -6,16 +6,14 @@ from app.auth import codes
 from app.auth.password import hash_password, verify_password
 from app.auth.sessions import end_all_sessions
 from app.common.email_client import send_code, send_notice
-from app.common.exceptions import BadRequestError, ConflictError, ForbiddenError
+from app.common.exceptions import BadRequestError, EmailTakenError, ForbiddenError
 from app.users import repo
 from app.users.models import User
 
-ACCOUNT_EXISTS_MESSAGE = "An account with this email already exists"
 
-
-def _check_password(user: User, password: str) -> None:
+async def _check_password(user: User, password: str) -> None:
     # 403, not 401: the user IS logged in, the password check failed.
-    if not verify_password(password, user.hashed_password):
+    if not await verify_password(password, user.hashed_password):
         raise ForbiddenError("Password is incorrect")
 
 
@@ -31,7 +29,7 @@ async def request_account_deletion(db: AsyncSession, user: User, email: str, pas
     """Delete account, step 1: re-check identity (the logged-in session alone is not
     enough), then email a 6-digit code to the account's address. During the
     one-minute resend wait nothing new is sent; the earlier code still works."""
-    if email != user.email or not verify_password(password, user.hashed_password):
+    if email != user.email or not await verify_password(password, user.hashed_password):
         raise ForbiddenError("Email or password is incorrect")
     code = await codes.issue(db, user.id, "delete_account")
     if code is not None:
@@ -49,20 +47,20 @@ async def confirm_account_deletion(db: AsyncSession, user: User, code: str) -> N
 
 async def change_password(db: AsyncSession, user: User, current_password: str, new_password: str) -> None:
     """Changes the password and ends every session, this one included: log in again."""
-    _check_password(user, current_password)
-    if verify_password(new_password, user.hashed_password):
+    await _check_password(user, current_password)
+    if await verify_password(new_password, user.hashed_password):
         raise BadRequestError("New password must be different from the current one")
-    user.hashed_password = hash_password(new_password)
+    user.hashed_password = await hash_password(new_password)
     await end_all_sessions(db, user)
     await db.commit()
 
 
 async def request_email_change(db: AsyncSession, user: User, new_email: str, password: str) -> None:
-    _check_password(user, password)
+    await _check_password(user, password)
     if new_email == user.email:
         raise BadRequestError("That is already your email")
     if await repo.email_taken(db, new_email):
-        raise ConflictError(ACCOUNT_EXISTS_MESSAGE)
+        raise EmailTakenError()
 
     code = await codes.issue(db, user.id, "change_email", new_email=new_email)
     if code is not None:
@@ -75,7 +73,7 @@ async def confirm_email_change(db: AsyncSession, user: User, code: str) -> User:
     # Someone may have registered the address since the code was sent.
     if await repo.email_taken(db, pending.new_email):
         await db.commit()  # the code is used up either way
-        raise ConflictError(ACCOUNT_EXISTS_MESSAGE)
+        raise EmailTakenError()
 
     old_email = user.email
     user.email = pending.new_email

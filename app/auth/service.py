@@ -12,7 +12,7 @@ from app.auth.password import burn_time, hash_password, verify_password
 from app.auth.schemas import TokenResponse
 from app.auth.sessions import end_all_sessions, issue_tokens
 from app.common.email_client import send_code
-from app.common.exceptions import ConflictError, ForbiddenError, InvalidCodeError, UnauthorizedError
+from app.common.exceptions import EmailTakenError, ForbiddenError, InvalidCodeError, UnauthorizedError
 from app.users import repo
 from app.users.models import User
 from config.settings import get_settings
@@ -20,7 +20,6 @@ from config.settings import get_settings
 EMAIL_NOT_VERIFIED_MESSAGE = (
     "Please verify your email first. Enter the 6-digit code we emailed you, or ask for a new one."
 )
-ACCOUNT_EXISTS_MESSAGE = "An account with this email already exists"
 
 
 def verification_required() -> bool:
@@ -29,15 +28,15 @@ def verification_required() -> bool:
 
 async def register_user(db: AsyncSession, email: str, password: str, full_name: str | None) -> User:
     if await repo.email_taken(db, email):
-        raise ConflictError(ACCOUNT_EXISTS_MESSAGE)
+        raise EmailTakenError()
 
-    user = User(email=email, hashed_password=hash_password(password), full_name=full_name)
+    user = User(email=email, hashed_password=await hash_password(password), full_name=full_name)
     db.add(user)
     try:
         await db.commit()
     except IntegrityError:  # the same email registered by a parallel request
         await db.rollback()
-        raise ConflictError(ACCOUNT_EXISTS_MESSAGE)
+        raise EmailTakenError() from None
     await db.refresh(user)
 
     if verification_required():
@@ -48,9 +47,9 @@ async def register_user(db: AsyncSession, email: str, password: str, full_name: 
 async def authenticate_user(db: AsyncSession, email: str, password: str) -> User:
     user = await repo.get_by_email(db, email)
     if user is None:
-        burn_time(password)  # same response time as a wrong password
+        await burn_time(password)  # same response time as a wrong password
         raise UnauthorizedError("Incorrect email or password")
-    if not verify_password(password, user.hashed_password):
+    if not await verify_password(password, user.hashed_password):
         # Deliberately vague: don't reveal whether the email or password was wrong.
         raise UnauthorizedError("Incorrect email or password")
     if not user.is_active:
@@ -108,7 +107,7 @@ async def reset_password(db: AsyncSession, email: str, code: str, new_password: 
     if user is None or not user.is_active:
         raise InvalidCodeError()
     await codes.redeem(db, user.id, "reset_password", code)
-    user.hashed_password = hash_password(new_password)
+    user.hashed_password = await hash_password(new_password)
     # The code reached their inbox, so this also proves they own the email.
     user.is_email_verified = True
     # Whoever knew the old password is logged out everywhere.

@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin.queries import scalar
 from app.admin.topics import MIME_LABELS, anonymize, classify_topic
 from app.billing.models import Payment
 from app.billing.service import active_plans
@@ -35,10 +36,6 @@ _questions = (
 )
 
 
-async def _scalar(db: AsyncSession, stmt) -> int:
-    return (await db.execute(stmt)).scalar_one() or 0
-
-
 def _per_day(dates: list[datetime], days: int, now: datetime) -> list[dict]:
     start = (now - timedelta(days=days - 1)).date()
     counts = Counter(as_utc(d).date() for d in dates if d is not None)
@@ -60,14 +57,14 @@ async def get_stats(db: AsyncSession) -> dict:
     docs_by_type = (await db.execute(select(Document.mime_type, func.count()).group_by(Document.mime_type))).all()
 
     return {
-        "total_users": await _scalar(db, select(func.count()).select_from(User)),
-        "active_users": await _scalar(db, select(func.count()).select_from(User).where(User.is_active.is_(True))),
+        "total_users": await scalar(db, select(func.count()).select_from(User)),
+        "active_users": await scalar(db, select(func.count()).select_from(User).where(User.is_active.is_(True))),
         "new_users_7d": sum(1 for d in signups_30d if as_utc(d) >= d7),
-        "total_conversations": await _scalar(db, select(func.count()).select_from(Conversation)),
-        "total_questions": await _scalar(db, select(func.count()).select_from(Message).where(Message.role == "user")),
+        "total_conversations": await scalar(db, select(func.count()).select_from(Conversation)),
+        "total_questions": await scalar(db, select(func.count()).select_from(Message).where(Message.role == "user")),
         "questions_7d": sum(1 for q in questions_30d if as_utc(q.created_at) >= d7),
-        "total_documents": await _scalar(db, select(func.count()).select_from(Document)),
-        "storage_bytes": await _scalar(db, select(func.coalesce(func.sum(Document.size_bytes), 0))),
+        "total_documents": await scalar(db, select(func.count()).select_from(Document)),
+        "storage_bytes": await scalar(db, select(func.coalesce(func.sum(Document.size_bytes), 0))),
         "questions_per_day": _per_day([q.created_at for q in questions_30d], 30, now),
         "signups_per_day": _per_day(list(signups_30d), 30, now),
         "topics": [{"label": k, "count": v} for k, v in topic_counts.most_common()],
@@ -94,7 +91,7 @@ async def list_questions(db: AsyncSession, q: str | None, topic: str | None, lim
         stmt = stmt.where(func.lower(Message.content).like(like_contains(q), escape="\\"))
 
     if not topic:
-        total = await _scalar(db, select(func.count()).select_from(stmt.subquery()))
+        total = await scalar(db, select(func.count()).select_from(stmt.subquery()))
         rows = (await db.execute(stmt.order_by(Message.created_at.desc()).limit(limit).offset(offset))).all()
         return {"items": [_question_item(r) for r in rows], "total": total}
 
@@ -107,7 +104,7 @@ async def list_documents(db: AsyncSession, q: str | None, limit: int, offset: in
     stmt = select(Document)
     if q:
         stmt = stmt.where(func.lower(Document.original_filename).like(like_contains(q), escape="\\"))
-    total = await _scalar(db, select(func.count()).select_from(stmt.subquery()))
+    total = await scalar(db, select(func.count()).select_from(stmt.subquery()))
     docs = (await db.execute(stmt.order_by(Document.created_at.desc()).limit(limit).offset(offset))).scalars().all()
     return {
         "items": [
@@ -153,11 +150,11 @@ async def get_overview(db: AsyncSession) -> dict:
     plans = await active_plans(db)
     paid_ids = set(plans)
     admin_ids = set((await db.execute(select(User.id).where(User.is_admin.is_(True)))).scalars().all())
-    total_users = await _scalar(db, select(func.count()).select_from(User))
-    total_queries = await _scalar(db, select(func.count()).select_from(_questions.subquery()))
+    total_users = await scalar(db, select(func.count()).select_from(User))
+    total_queries = await scalar(db, select(func.count()).select_from(_questions.subquery()))
     paid_queries = 0
     if paid_ids:
-        paid_queries = await _scalar(
+        paid_queries = await scalar(
             db, select(func.count()).select_from(_questions.where(Conversation.user_id.in_(paid_ids)).subquery())
         )
     plan_counts = Counter(plans.values())
@@ -166,29 +163,29 @@ async def get_overview(db: AsyncSession) -> dict:
     for start in starts:
         end = _next_month(start)
         label = MONTH_LABELS[start.month - 1]
-        user_growth.append({"month": label, "value": await _scalar(
+        user_growth.append({"month": label, "value": await scalar(
             db, select(func.count()).select_from(User).where(User.created_at < end))})
-        revenue.append({"month": label, "value": await _scalar(
+        revenue.append({"month": label, "value": await scalar(
             db, select(func.coalesce(func.sum(Payment.amount_pkr), 0)).where(Payment.paid_at >= start, Payment.paid_at < end))})
-        queries.append({"month": label, "value": await _scalar(
+        queries.append({"month": label, "value": await scalar(
             db, select(func.count()).select_from(
                 _questions.where(Message.created_at >= start, Message.created_at < end).subquery()))})
 
     return {
         "stats": {
             "total_users": total_users,
-            "active_users": await _scalar(
+            "active_users": await scalar(
                 db,
                 select(func.count(distinct(Conversation.user_id)))
                 .join(Message, Message.conversation_id == Conversation.id)
                 .where(Message.role == "user", Message.created_at >= d30),
             ),
-            "new_users": await _scalar(db, select(func.count()).select_from(User).where(User.created_at >= this_month)),
+            "new_users": await scalar(db, select(func.count()).select_from(User).where(User.created_at >= this_month)),
             "total_queries": total_queries,
             "free_chats_used": total_queries - paid_queries,
             "paid_users": len(paid_ids),
             "monthly_revenue": revenue[-1]["value"],
-            "rag_documents": await _scalar(
+            "rag_documents": await scalar(
                 db, select(func.count()).select_from(RagDocument).where(RagDocument.status == "completed")
             ),
         },

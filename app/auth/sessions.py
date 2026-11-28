@@ -9,8 +9,6 @@ Login sessions: issuing, refreshing (with rotation) and ending them.
 - end_all_sessions() bumps token_version: every token the user holds stops working.
 """
 
-import uuid
-
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,7 +39,7 @@ async def user_for_access_token(db: AsyncSession, token: str) -> User:
     try:
         payload = decode_token(token, TokenType.ACCESS)
     except TokenError:
-        raise UnauthorizedError("Invalid or expired access token")
+        raise UnauthorizedError("Invalid or expired access token") from None
     user = await db.get(User, payload["sub"])
     if user is None:
         raise UnauthorizedError("User no longer exists")
@@ -56,7 +54,7 @@ async def refresh_session(db: AsyncSession, refresh_token: str) -> TokenResponse
     try:
         payload = decode_token(refresh_token, TokenType.REFRESH)
     except TokenError:
-        raise UnauthorizedError("Invalid or expired refresh token")
+        raise UnauthorizedError("Invalid or expired refresh token") from None
 
     row = await db.get(RefreshToken, payload["jti"])
     if row is None or row.user_id != payload["sub"]:
@@ -114,7 +112,3 @@ async def _revoke_family(db: AsyncSession, family_id: str) -> None:
         .where(RefreshToken.family_id == family_id, RefreshToken.revoked_at.is_(None))
         .values(revoked_at=utcnow())
     )
-
-
-def new_family_id() -> str:
-    return str(uuid.uuid4())

@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.common.exceptions import RateLimitedError
 from app.common.models import RateLimitCounter
+from app.common.time import utcnow
 from config.settings import get_settings
 
 # (limit, window seconds) per action. Generous enough for a classroom demo
@@ -43,7 +44,7 @@ class DbRateLimiter:
         self._session_factory = session_factory
 
     async def hit(self, key: str, limit: int, window_seconds: int) -> None:
-        now = datetime.now(timezone.utc)
+        now = utcnow()
         window_start = datetime.fromtimestamp(
             int(now.timestamp()) // window_seconds * window_seconds, tz=timezone.utc
         )
@@ -52,7 +53,11 @@ class DbRateLimiter:
             stmt = stmt.on_conflict_do_update(
                 index_elements=[RateLimitCounter.key],
                 set_={
-                    "count": _case_same_window(stmt, RateLimitCounter.count + 1, 1),
+                    # Same window: count up. A new window: start again at 1.
+                    "count": case(
+                        (RateLimitCounter.window_start == stmt.excluded.window_start, RateLimitCounter.count + 1),
+                        else_=1,
+                    ),
                     "window_start": stmt.excluded.window_start,
                 },
             ).returning(RateLimitCounter.count)
@@ -63,11 +68,7 @@ class DbRateLimiter:
 
         if count > limit:
             retry_after = int((window_start + timedelta(seconds=window_seconds) - now).total_seconds()) + 1
-            raise RateLimitedError(retry_after=max(retry_after, 1))
-
-
-def _case_same_window(stmt, same, otherwise):
-    return case((RateLimitCounter.window_start == stmt.excluded.window_start, same), else_=otherwise)
+            raise RateLimitedError(retry_after=retry_after)  # always >= 1
 
 
 _limiter: DbRateLimiter | None = None

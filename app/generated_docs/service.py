@@ -151,7 +151,7 @@ def read_bytes(doc: GeneratedDocument) -> bytes:
     try:
         return download_file(doc.storage_key)
     except FileNotFoundError:
-        raise NotFoundError("The file for this document is missing")
+        raise NotFoundError("The file for this document is missing") from None
 
 
 async def delete(db: AsyncSession, doc: GeneratedDocument) -> None:

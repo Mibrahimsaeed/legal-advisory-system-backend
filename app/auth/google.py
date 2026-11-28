@@ -42,7 +42,7 @@ async def login_with_google(db: AsyncSession, token: str) -> TokenResponse:
     try:
         info = await asyncio.to_thread(_verifier, token)
     except Exception:
-        raise invalid
+        raise invalid from None
 
     if info.get("aud") not in allowed:
         raise invalid
@@ -56,7 +56,7 @@ async def login_with_google(db: AsyncSession, token: str) -> TokenResponse:
         # New user. Their password is unusable; they can set one with "Forgot password".
         user = User(
             email=email,
-            hashed_password=unusable_password_hash(),
+            hashed_password=await unusable_password_hash(),
             full_name=(info.get("name") or None) and info["name"][:255],
             is_email_verified=True,  # Google has already verified this email
         )
@@ -67,7 +67,7 @@ async def login_with_google(db: AsyncSession, token: str) -> TokenResponse:
             await db.rollback()
             user = await repo.get_by_email(db, email)
             if user is None:
-                raise invalid
+                raise invalid from None
     elif not user.is_active:
         raise UnauthorizedError("This account has been deactivated")
     elif not user.is_email_verified:
@@ -75,7 +75,7 @@ async def login_with_google(db: AsyncSession, token: str) -> TokenResponse:
         # so the password on the account may be an attacker's. The real owner
         # (proven by Google) takes it over: that password stops working and
         # any session it opened is ended.
-        user.hashed_password = unusable_password_hash()
+        user.hashed_password = await unusable_password_hash()
         user.is_email_verified = True
         await end_all_sessions(db, user)
         await db.commit()

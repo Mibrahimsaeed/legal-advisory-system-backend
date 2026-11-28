@@ -15,6 +15,11 @@ class AppError(Exception):
         self.detail = detail or self.default_detail
         super().__init__(self.detail)
 
+    @property
+    def headers(self) -> dict[str, str]:
+        """Extra HTTP response headers for this error."""
+        return {}
+
 
 class BadRequestError(AppError):
     status_code = 400
@@ -24,6 +29,10 @@ class BadRequestError(AppError):
 class UnauthorizedError(AppError):
     status_code = 401
     default_detail = "Invalid credentials"
+
+    @property
+    def headers(self) -> dict[str, str]:
+        return {"WWW-Authenticate": "Bearer"}
 
 
 class PaymentRequiredError(AppError):
@@ -44,6 +53,10 @@ class NotFoundError(AppError):
 class ConflictError(AppError):
     status_code = 409
     default_detail = "Resource already exists"
+
+
+class EmailTakenError(ConflictError):
+    default_detail = "An account with this email already exists"
 
 
 class PayloadTooLargeError(AppError):
@@ -68,6 +81,10 @@ class RateLimitedError(AppError):
     def __init__(self, detail: str | None = None, retry_after: int = 60):
         super().__init__(detail)
         self.retry_after = retry_after
+
+    @property
+    def headers(self) -> dict[str, str]:
+        return {"Retry-After": str(self.retry_after)}
 
 
 class ServiceUnavailableError(AppError):

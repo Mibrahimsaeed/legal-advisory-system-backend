@@ -52,6 +52,9 @@ async def run_turn(db: AsyncSession, user_id: str, conversation_id: str, payload
         history = await recent_history(db, conversation.id, MAX_HISTORY_MESSAGES - 1)
         history.append({"role": "user", "content": payload.question})
         context_docs = [d.extracted_text for d in documents if d.extracted_text]
+        # End the read transaction so no pooled DB connection sits idle while the
+        # AI answers (objects stay usable: the session doesn't expire on commit).
+        await db.commit()
 
         result = await get_pipeline().query(payload.question, context_docs, history)
         structured = result.structured or LegalAnswer.from_text(payload.question, result.content)

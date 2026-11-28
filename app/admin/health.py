@@ -1,8 +1,9 @@
 """The admin "System" page: each service reports its own status."""
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin.queries import count_rows
 from app.chat.pipeline_client import get_pipeline
 from app.common.email_client import get_mailer
 from app.conversations.models import Conversation, Message
@@ -50,14 +51,14 @@ async def get_system(db: AsyncSession) -> dict:
         _case_law_status(),
     ]
 
-    async def count(model) -> int:
-        return (await db.execute(select(func.count()).select_from(model))).scalar_one()
-
-    tables = {
-        "users": await count(User),
-        "conversations": await count(Conversation),
-        "messages": await count(Message),
-        "uploaded documents": await count(Document),
-        "generated documents": await count(GeneratedDocument),
-    }
+    tables = await count_rows(
+        db,
+        {
+            "users": User,
+            "conversations": Conversation,
+            "messages": Message,
+            "uploaded documents": Document,
+            "generated documents": GeneratedDocument,
+        },
+    )
     return {"app_env": settings.app_env, "services": services, "database_tables": tables}

@@ -85,7 +85,7 @@ async def remove() -> None:
 async def seed() -> None:
     rng = random.Random(42)
     now = datetime.now(timezone.utc)
-    pw = hash_password("DemoPass123")
+    pw = await hash_password("DemoPass123")
     async with async_session_factory() as db:
         exists = (await db.execute(select(User.id).where(User.email.like(f"%{DEMO_DOMAIN}")).limit(1))).first()
         if exists:

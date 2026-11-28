@@ -28,7 +28,7 @@ async def create_conversation(
         await db.commit()
     except IntegrityError:  # the same client-chosen id created by a parallel request
         await db.rollback()
-        raise ConflictError("A conversation with this id already exists")
+        raise ConflictError("A conversation with this id already exists") from None
     await db.refresh(conversation)
     return conversation
 

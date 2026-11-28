@@ -6,6 +6,7 @@ Admins can't change or delete themselves or other admins here.
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin.queries import scalar
 from app.admin.models import AdminAuditLog
 from app.auth.sessions import end_all_sessions
 from app.billing.service import active_plans
@@ -16,10 +17,6 @@ from app.conversations.models import Conversation, Message
 from app.documents.models import Document
 from app.generated_docs.models import GeneratedDocument
 from app.users.models import User
-
-
-async def _scalar(db: AsyncSession, stmt) -> int:
-    return (await db.execute(stmt)).scalar_one() or 0
 
 
 async def list_users(db: AsyncSession, q: str | None, status: str | None, limit: int, offset: int) -> dict:
@@ -34,7 +31,7 @@ async def list_users(db: AsyncSession, q: str | None, status: str | None, limit:
     elif status == "deactivated":
         stmt = stmt.where(User.is_active.is_(False))
 
-    total = await _scalar(db, select(func.count()).select_from(stmt.subquery()))
+    total = await scalar(db, select(func.count()).select_from(stmt.subquery()))
     users = (await db.execute(stmt.order_by(User.created_at.desc()).limit(limit).offset(offset))).scalars().all()
     return {"items": await enrich_users(db, list(users)), "total": total}
 
@@ -138,7 +135,7 @@ async def delete_user(db: AsyncSession, admin: User, user_id: str) -> None:
 
 
 async def list_audit(db: AsyncSession, limit: int, offset: int) -> dict:
-    total = await _scalar(db, select(func.count()).select_from(AdminAuditLog))
+    total = await scalar(db, select(func.count()).select_from(AdminAuditLog))
     rows = (
         await db.execute(
             select(AdminAuditLog, User.email)

@@ -7,11 +7,12 @@ algorithm, issuer and audience, and requires all of them.
 """
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from enum import Enum
 
 import jwt as pyjwt
 
+from app.common.time import utcnow
 from config.settings import get_settings
 
 ISSUER = "smart-legal-advisory-api"
@@ -28,18 +29,16 @@ class TokenType(str, Enum):
     REFRESH = "refresh"
 
 
-def create_token(
-    user_id: str, token_type: TokenType, token_version: int, jti: str | None = None
-) -> tuple[str, str, datetime]:
+def create_token(user_id: str, token_type: TokenType, token_version: int) -> tuple[str, str, datetime]:
     """Returns (token, jti, expires_at)."""
     settings = get_settings()
-    now = datetime.now(timezone.utc)
+    now = utcnow()
     lifetime = (
         timedelta(minutes=settings.access_token_expire_minutes)
         if token_type is TokenType.ACCESS
         else timedelta(days=settings.refresh_token_expire_days)
     )
-    jti = jti or str(uuid.uuid4())
+    jti = str(uuid.uuid4())
     payload = {
         "sub": user_id,
         "type": token_type.value,

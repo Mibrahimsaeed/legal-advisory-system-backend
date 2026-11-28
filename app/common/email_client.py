@@ -46,6 +46,7 @@ logger = get_logger("email")
 BREVO_URL = "https://api.brevo.com/v3/smtp/email"
 SIGNATURE = "Smart Legal Advisory System"
 
+# Every kind of emailed 6-digit code (app/auth/codes.py keeps one table per kind).
 CodePurpose = Literal["verify_email", "reset_password", "change_email", "delete_account"]
 
 

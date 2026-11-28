@@ -59,13 +59,7 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(AppError)
     async def app_error_handler(request: Request, exc: AppError):
-        headers = {}
-        if exc.status_code == 401:
-            headers["WWW-Authenticate"] = "Bearer"
-        retry_after = getattr(exc, "retry_after", None)
-        if retry_after:
-            headers["Retry-After"] = str(retry_after)
-        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail}, headers=headers)
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(request: Request, exc: RequestValidationError):

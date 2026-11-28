@@ -23,6 +23,10 @@ NO_TEXT = "No readable text found in the document"
 FAILED = "Processing failed. Check the file and submit it again."
 
 
+class _NoTextError(ValueError):
+    """The file held no readable text (shown to the admin as NO_TEXT)."""
+
+
 async def submit_document(
     db: AsyncSession,
     admin_id: str,
@@ -82,7 +86,7 @@ async def process_job(
                 text = await extract_text_async(file_bytes, mime_type)
                 doc.content = text or None
             if not text.strip():
-                raise ValueError(NO_TEXT)
+                raise _NoTextError(NO_TEXT)
             await get_pipeline().ingest(
                 doc.title,
                 text,
@@ -99,5 +103,5 @@ async def process_job(
             logger.error("rag_job_failed", job_id=job_id, error=str(exc)[:300])
             doc = await get_job_or_404(db, job_id)
             doc.status = "failed"
-            doc.error_message = NO_TEXT if str(exc) == NO_TEXT else FAILED
+            doc.error_message = NO_TEXT if isinstance(exc, _NoTextError) else FAILED
             await db.commit()

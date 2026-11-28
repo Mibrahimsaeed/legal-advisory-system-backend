@@ -18,18 +18,18 @@ import hashlib
 import hmac
 import secrets
 from datetime import timedelta
-from typing import Literal
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.models import EmailVerificationCode, PasswordResetCode
+from app.common.email_client import CodePurpose
 from app.common.exceptions import InvalidCodeError
 from app.common.time import as_utc, utcnow
 from app.users.models import AccountDeletionCode, EmailChangeCode
 from config.settings import get_settings
 
-Purpose = Literal["verify_email", "reset_password", "change_email", "delete_account"]
+Purpose = CodePurpose  # the one definition lives with the email templates
 
 MAX_ATTEMPTS = 5
 RESEND_COOLDOWN_SECONDS = 60
