@@ -138,8 +138,9 @@ Settings are read from `.env` in the backend folder. `.env.example` lists every 
 | `MAX_UPLOAD_SIZE_MB` | No | Largest allowed upload (default 20) |
 | `CASE_LAW_DATA_DIR` | No | Folder for case-law files (default `data/case_law`) |
 | `GOOGLE_CLIENT_IDS` | No | Google sign-in client IDs. Leave empty to turn Google sign-in off. |
-| `BREVO_API_KEY`, `EMAIL_FROM` | No | Real email through [Brevo](https://www.brevo.com) over HTTPS. **Use this on Render's free plan**, which blocks SMTP. `EMAIL_FROM` must be a sender verified in Brevo, e.g. `Smart Legal Advisory <you@gmail.com>`. |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM` | No | Real email through SMTP (used when `BREVO_API_KEY` is empty). **Leave all email settings empty in development:** codes are printed in the terminal instead. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM` | No | Real email through SMTP. **Use this on your computer**, e.g. Gmail (`smtp.gmail.com`, port 587, a Gmail App Password without spaces). Only used when `BREVO_API_KEY` is empty. |
+| `BREVO_API_KEY`, `EMAIL_FROM` | No | Real email through [Brevo](https://www.brevo.com) over HTTPS. **Use this on Render**, whose free plan blocks SMTP. If set, it wins over SMTP. `EMAIL_FROM` must be a sender verified in Brevo, e.g. `Smart Legal Advisory <you@gmail.com>`. |
+| *(no email settings)* | | Codes are printed in the backend terminal (development only). |
 | `EMAIL_VERIFICATION_REQUIRED` | No | `true` (default): new accounts must enter the 6-digit code emailed at sign up before they can log in. `false` skips this. |
 | `PASSWORD_RESET_CODE_MINUTES` | No | Lifetime of sign-up, password reset and email-change codes (default 15) |
 
@@ -369,5 +370,6 @@ Design decisions are recorded in `docs/adr/`.
 - **Checkout is a demo** (only with `BILLING_DEMO_MODE=true`). A real gateway must activate plans from a
   signed webhook.
 - **Legal sources uploaded by admins are stored and tracked, but not yet indexed** for search.
-- **Email codes are printed to the terminal in development** unless Brevo or SMTP settings are added.
+- **One email sender at a time:** Brevo if `BREVO_API_KEY` is set, else SMTP, else (development only) codes are
+  printed to the terminal.
   Outside development nothing is sent without a mail service.
