@@ -4,24 +4,10 @@ import re
 
 import pytest
 
-from app.auth import service as auth_service
-
 pytestmark = pytest.mark.asyncio
 
 EMAIL = "reset.user@example.com"
 PASSWORD = "originalpass123"
-
-
-@pytest.fixture
-def outbox(monkeypatch):
-    """Capture emails instead of sending them."""
-    sent = []
-
-    async def fake_send_email(to, subject, body):
-        sent.append({"to": to, "subject": subject, "body": body})
-
-    monkeypatch.setattr(auth_service, "send_email", fake_send_email)
-    return sent
 
 
 def _code(mail) -> str:

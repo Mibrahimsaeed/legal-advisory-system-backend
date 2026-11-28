@@ -78,8 +78,8 @@ async def test_other_user_cannot_download_or_delete(client, auth_headers):
     await client.post("/auth/register", json={"email": "other.gen@example.com", "password": "otherpass123"})
     tok = (await client.post("/auth/login", json={"email": "other.gen@example.com", "password": "otherpass123"})).json()
     other = {"Authorization": f"Bearer {tok['access_token']}"}
-    assert (await client.get(f"/documents/generated/{doc['id']}/download", headers=other)).status_code == 403
-    assert (await client.delete(f"/documents/generated/{doc['id']}", headers=other)).status_code == 403
+    assert (await client.get(f"/documents/generated/{doc['id']}/download", headers=other)).status_code == 404
+    assert (await client.delete(f"/documents/generated/{doc['id']}", headers=other)).status_code == 404
     assert (await client.get(f"/documents/generated/{doc['id']}/download")).status_code == 401
 
     assert (await client.delete(f"/documents/generated/{doc['id']}", headers=auth_headers)).status_code == 204

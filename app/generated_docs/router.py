@@ -3,6 +3,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.rate_limiter import enforce
 from app.dependencies import get_current_user, get_db
 from app.generated_docs import service
 from app.generated_docs.schemas import CaseLawRequest, CaseLawStatus, GenerateFromChatRequest, GeneratedDocumentOut
@@ -21,6 +22,7 @@ async def generate_from_chat(
     payload: GenerateFromChatRequest, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
 ):
     """Save one answer, or a whole conversation, as a PDF or Word file."""
+    await enforce("generate:user", user.id)
     return await service.generate_from_chat(
         db, user.id, payload.source, payload.conversation_id, payload.message_id, payload.format
     )
@@ -36,6 +38,7 @@ async def generate_case_law(
     payload: CaseLawRequest, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
 ):
     """Make a document from real cases in the case law data. 404 'Not available' if none match."""
+    await enforce("generate:user", user.id)
     return await service.generate_case_law(db, user.id, payload.query, payload.format)
 
 

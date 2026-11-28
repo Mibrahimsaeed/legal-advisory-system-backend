@@ -93,5 +93,8 @@ async def test_user_cannot_access_another_users_conversation(client, auth_header
     other_token = login_response.json()["access_token"]
     other_headers = {"Authorization": f"Bearer {other_token}"}
 
+    # 404, not 403: other people's ids are not revealed (docs/adr/0003)
     response = await client.get(f"/conversations/{conversation_id}", headers=other_headers)
-    assert response.status_code == 403
+    assert response.status_code == 404
+    assert (await client.get(f"/conversations/{conversation_id}/messages", headers=other_headers)).status_code == 404
+    assert (await client.delete(f"/conversations/{conversation_id}", headers=other_headers)).status_code == 404

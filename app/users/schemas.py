@@ -1,6 +1,8 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict
+
+from app.common.schemas import AnyPassword, NewPassword, NormalizedEmail, PersonName, SixDigitCode
 
 
 class UserProfile(BaseModel):
@@ -16,34 +18,34 @@ class UserProfile(BaseModel):
 
 
 class UserUpdate(BaseModel):
-    full_name: str | None = None
+    full_name: PersonName | None = None
 
 
 class DeleteAccountRequest(BaseModel):
-    """Step 1 of deleting an account: the email and password again, not just a
-    logged-in session, so a borrowed phone or a stray tap can't do it.
-    A 6-digit code is then emailed to the account's address."""
-    email: str
-    password: str
+    """Delete account, step 1: the email and password again, not just a logged-in
+    session, so a borrowed phone or a stray tap can't do it. A 6-digit code is
+    then emailed to the account's address."""
+    email: NormalizedEmail
+    password: AnyPassword
 
 
 class ConfirmDeleteAccountRequest(BaseModel):
-    """Step 2: the 6-digit code from the email."""
-    code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+    """Delete account, step 2: the 6-digit code from the email."""
+    code: SixDigitCode
 
 
 class ChangePasswordRequest(BaseModel):
-    current_password: str
-    new_password: str = Field(min_length=8, max_length=128)
+    current_password: AnyPassword
+    new_password: NewPassword
 
 
 class ChangeEmailRequest(BaseModel):
-    new_email: EmailStr
-    password: str
+    new_email: NormalizedEmail
+    password: AnyPassword
 
 
 class ConfirmEmailChangeRequest(BaseModel):
-    code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+    code: SixDigitCode
 
 
 class MessageResponse(BaseModel):

@@ -1,68 +1,83 @@
+"""
+A chat turn: one question in, one answer out.
+
+run_turn() is the only entry point; the HTTP route and the WebSocket are thin
+adapters around it, so both behave the same (rate limit, ownership, allowance,
+history, storage).
+
+Order of work:
+1. rate limit, conversation and attached documents must belong to the user
+2. reserve a place in the free allowance (atomic; paid plans skip this)
+3. ask the pipeline with the recent history and the documents' text
+4. save the question and the answer together in ONE commit
+If anything fails after step 2, the reserved question is given back and
+nothing is saved.
+"""
+
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.billing import service as billing_service
-from app.chat import pipeline_client
+from app.billing import service as billing
 from app.chat.answer import LegalAnswer
-from app.chat.history import build_history
+from app.chat.pipeline_client import get_pipeline
 from app.chat.schemas import ChatRequest
-from app.common.rate_limiter import check_rate_limit
-from app.conversations import service as conversations_service
-from app.conversations.models import Message
-from app.documents import service as documents_service
+from app.common.ownership import get_owned, get_owned_many
+from app.common.rate_limiter import enforce
+from app.common.time import utcnow
+from app.conversations.models import Conversation, Message
+from app.documents.models import Document
+from config.constants import MAX_HISTORY_MESSAGES
 
 
-async def send_message(
-    db: AsyncSession, user_id: str, conversation_id: str, payload: ChatRequest
-) -> Message:
-    """
-    Full chat turn: verify the conversation belongs to this user, check the
-    free-plan allowance, save the user's question, gather context (history +
-    any attached documents), call the AI pipeline (currently simulated), save
-    and return the answer.
-    """
-    check_rate_limit(user_id)
-
-    # Confirms the conversation exists and belongs to this user.
-    conversation = await conversations_service.get_conversation_or_404(db, conversation_id, user_id)
-
-    # Free plan: refuse (HTTP 402) before anything is saved once the allowance is used up.
-    await billing_service.ensure_can_ask(db, user_id)
-
-    if payload.domain or payload.archetype:
-        await conversations_service.update_conversation_hints(
-            db, conversation, payload.domain, payload.archetype
+async def recent_history(db: AsyncSession, conversation_id: str, limit: int = MAX_HISTORY_MESSAGES) -> list[dict]:
+    """The last `limit` messages, oldest first, as [{"role", "content"}] for the pipeline."""
+    rows = (
+        await db.execute(
+            select(Message.role, Message.content)
+            .where(Message.conversation_id == conversation_id)
+            .order_by(Message.created_at.desc())
+            .limit(limit)
         )
+    ).all()
+    return [{"role": role, "content": content} for role, content in reversed(rows)]
 
-    # Save the user's message first, so it's part of history even if the
-    # pipeline call below fails.
-    await conversations_service.add_message(db, conversation_id, role="user", content=payload.question)
 
-    # Gather prior messages (now including the one we just saved) for context.
-    prior_messages, _ = await conversations_service.list_messages(
-        db, conversation_id, limit=200, offset=0
-    )
-    history = build_history(prior_messages)
+async def run_turn(db: AsyncSession, user_id: str, conversation_id: str, payload: ChatRequest) -> Message:
+    await enforce("chat:user", user_id)
+    conversation = await get_owned(db, Conversation, conversation_id, user_id, "Conversation")
+    documents = await get_owned_many(db, Document, payload.document_ids, user_id, "Document")
 
-    # Gather text from any documents the user attached to this query.
-    context_docs: list[str] = []
-    for document_id in payload.document_ids:
-        document = await documents_service.get_document_or_404(db, document_id, user_id)
-        if document.extracted_text:
-            context_docs.append(document.extracted_text)
+    reserved = await billing.reserve_question(db, user_id)
+    try:
+        history = await recent_history(db, conversation.id, MAX_HISTORY_MESSAGES - 1)
+        history.append({"role": "user", "content": payload.question})
+        context_docs = [d.extracted_text for d in documents if d.extracted_text]
 
-    # Call the (currently simulated) AI/RAG pipeline.
-    result = await pipeline_client.query(payload.question, context_docs, history)
-    structured = result.structured or LegalAnswer.from_text(payload.question, result.content)
+        result = await get_pipeline().query(payload.question, context_docs, history)
+        structured = result.structured or LegalAnswer.from_text(payload.question, result.content)
 
-    # Save and return the assistant's response.
-    assistant_message = await conversations_service.add_message(
-        db,
-        conversation_id,
-        role="assistant",
-        content=result.content,
-        answer=structured.to_storage(),
-    )
+        asked_at = utcnow()
+        if payload.domain:
+            conversation.domain = payload.domain
+        if payload.archetype:
+            conversation.archetype = payload.archetype
+        db.add(Message(conversation_id=conversation.id, role="user", content=payload.question, created_at=asked_at))
+        answer = Message(
+            conversation_id=conversation.id,
+            role="assistant",
+            content=result.content,
+            answer=structured.to_storage(),
+            created_at=utcnow(),
+        )
+        db.add(answer)
+        # Bump the conversation so the history list is ordered by latest activity.
+        conversation.updated_at = answer.created_at
+        await db.commit()
+    except BaseException:
+        await db.rollback()
+        if reserved:
+            await billing.release_question(db, user_id)
+        raise
 
-    # Only a delivered answer counts against the free allowance.
-    await billing_service.record_query(db, user_id)
-    return assistant_message
+    await db.refresh(answer)
+    return answer

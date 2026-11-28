@@ -2,7 +2,10 @@
 
 import pytest
 
-from app.auth import service as auth_service
+from app.auth import google as google_auth
+from app.users.models import User
+from db.session import AsyncSessionLocal
+from sqlalchemy import update
 from config.settings import get_settings
 
 pytestmark = pytest.mark.asyncio
@@ -20,7 +23,7 @@ def google(monkeypatch):
             raise ValueError("bad token")
         return tokens[token]
 
-    monkeypatch.setattr(auth_service, "verify_google_id_token", fake_verify)
+    google_auth.set_verifier(fake_verify)
     return tokens
 
 
@@ -36,13 +39,34 @@ async def test_google_creates_account_then_logs_in(client, google):
     assert me2.json()["id"] == me.json()["id"]
 
 
-async def test_google_joins_existing_email_account(client, google):
+async def test_google_joins_existing_verified_account(client, google):
     await client.post("/auth/register", json={"email": "both@gmail.com", "password": "password123"})
+    async with AsyncSessionLocal() as db:
+        await db.execute(update(User).where(User.email == "both@gmail.com").values(is_email_verified=True))
+        await db.commit()
     google["tok-both-accounts"] = {"aud": CLIENT_ID, "email": "both@gmail.com", "email_verified": True}
     r = await client.post("/auth/google", json={"id_token": "tok-both-accounts"})
     assert r.status_code == 200
     # password login still works too
     assert (await client.post("/auth/login", json={"email": "both@gmail.com", "password": "password123"})).status_code == 200
+
+
+async def test_google_takes_over_unverified_account_from_a_squatter(client, google, outbox):
+    """Someone registers the victim's address with their own password and never verifies it.
+    When the real owner signs in with Google, the squatter's password and sessions stop working."""
+    await client.post("/auth/register", json={"email": "victim@gmail.com", "password": "attackerpass1"})
+    squatter = (await client.post("/auth/login", json={"email": "victim@gmail.com", "password": "attackerpass1"})).json()
+
+    google["tok-victim"] = {"aud": CLIENT_ID, "email": "victim@gmail.com", "email_verified": True}
+    r = await client.post("/auth/google", json={"id_token": "tok-victim"})
+    assert r.status_code == 200
+
+    assert (await client.post("/auth/login", json={"email": "victim@gmail.com", "password": "attackerpass1"})).status_code == 401
+    assert (await client.get("/users/me", headers={"Authorization": f"Bearer {squatter['access_token']}"})).status_code == 401
+    assert (await client.post("/auth/refresh", json={"refresh_token": squatter["refresh_token"]})).status_code == 401
+    assert outbox[-1]["to"] == "victim@gmail.com"
+    me = await client.get("/users/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"})
+    assert me.json()["is_email_verified"] is True
 
 
 async def test_google_rejects_bad_tokens(client, google):

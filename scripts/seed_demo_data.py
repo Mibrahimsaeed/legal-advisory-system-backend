@@ -20,10 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sqlalchemy import delete, select  # noqa: E402
 
 from app.auth.password import hash_password  # noqa: E402
+from db.models import Conversation, Document, Message, User  # noqa: E402  (imports every model)
 from db.session import AsyncSessionLocal as async_session_factory  # noqa: E402
-from app.conversations.models import Conversation, Message  # noqa: E402
-from app.documents.models import Document  # noqa: E402
-from app.users.models import User  # noqa: E402
 
 DEMO_DOMAIN = "@demo.example.com"
 
@@ -78,11 +76,7 @@ async def remove() -> None:
         if not ids:
             print("No demo data found.")
             return
-        conv_ids = list((await db.execute(select(Conversation.id).where(Conversation.user_id.in_(ids)))).scalars())
-        if conv_ids:
-            await db.execute(delete(Message).where(Message.conversation_id.in_(conv_ids)))
-        await db.execute(delete(Conversation).where(Conversation.user_id.in_(ids)))
-        await db.execute(delete(Document).where(Document.user_id.in_(ids)))
+        # Everything a user owns (chats, codes, sessions, plan...) goes with them: ON DELETE CASCADE.
         await db.execute(delete(User).where(User.id.in_(ids)))
         await db.commit()
         print(f"Removed {len(ids)} demo users and their data.")

@@ -11,7 +11,7 @@ import io
 import zipfile
 from pathlib import PurePath
 
-from app.common.exceptions import AppException
+from app.common.exceptions import BadRequestError, UnsupportedMediaTypeError
 
 PDF = "application/pdf"
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -54,14 +54,14 @@ _LABELS = {PDF: "PDF", DOCX: "Word (.docx)", TXT: "text"}
 
 
 def detect_document_type(filename: str, file_bytes: bytes) -> str:
-    """Return the file's real MIME type, or raise HTTP 415/400 if it is not an allowed document."""
+    """Return the file's real MIME type, or raise 415/400 if it is not an allowed document."""
     extension = PurePath(filename or "").suffix.lower()
     mime_type = EXTENSION_TYPES.get(extension)
     if mime_type is None:
         hint = " Old .doc files are not supported: save the file as .docx first." if extension == ".doc" else ""
-        raise AppException(415, ALLOWED_MESSAGE + hint)
+        raise UnsupportedMediaTypeError(ALLOWED_MESSAGE + hint)
     if not file_bytes:
-        raise AppException(400, "The file is empty.")
+        raise BadRequestError("The file is empty.")
     if not _CHECKS[mime_type](file_bytes):
-        raise AppException(415, f"This does not look like a real {_LABELS[mime_type]} file. {ALLOWED_MESSAGE}")
+        raise UnsupportedMediaTypeError(f"This does not look like a real {_LABELS[mime_type]} file. {ALLOWED_MESSAGE}")
     return mime_type

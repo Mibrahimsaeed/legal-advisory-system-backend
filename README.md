@@ -11,7 +11,7 @@ consultations (chat), document uploads, billing and usage limits, the admin area
 1. [Tech stack](#tech-stack)
 2. [Project structure](#project-structure)
 3. [Requirements](#requirements)
-4. [Quick start (SQLite, no Docker)](#quick-start-sqlite-no-docker)
+4. [Quick start](#quick-start)
 5. [Environment variables](#environment-variables)
 6. [Database and migrations](#database-and-migrations)
 7. [Running the API](#running-the-api)
@@ -20,7 +20,9 @@ consultations (chat), document uploads, billing and usage limits, the admin area
 10. [Docker](#docker)
 11. [API overview](#api-overview)
 12. [Troubleshooting](#troubleshooting)
-13. [Current limits](#current-limits)
+13. [Security model](#security-model)
+14. [Deploying (Render)](#deploying-render)
+15. [Current limits](#current-limits)
 
 ## Tech stack
 
@@ -28,13 +30,13 @@ consultations (chat), document uploads, billing and usage limits, the admin area
 |---|---|
 | FastAPI | HTTP API and routing |
 | SQLAlchemy 2 (async) + Alembic | Database access and schema migrations |
-| SQLite (default) or PostgreSQL | Database |
+| PostgreSQL 16 (SQLite only for a quick try and as a test fallback) | Database |
 | pydantic / pydantic-settings | Request validation and reading `.env` |
-| passlib + python-jose | Password hashing and JWT login tokens |
+| bcrypt + PyJWT | Password hashing and JWT login tokens |
 | pypdf, python-docx | Text extraction from uploaded PDF and Word files |
 | structlog | Logging |
-| pytest + httpx | Automated tests |
-| Docker Compose | Optional PostgreSQL, Redis and API containers |
+| pytest + httpx | Automated tests (run on PostgreSQL through the real migrations) |
+| Docker Compose | Optional PostgreSQL and API containers |
 
 ## Project structure
 
@@ -42,25 +44,29 @@ consultations (chat), document uploads, billing and usage limits, the admin area
 app/                  Feature code, one folder per area
   main.py             App factory: middleware, error handler, routers, /health
   dependencies.py     Shared FastAPI dependencies (current user, admin check)
-  auth/               Register, email verification, login, refresh, logout, password reset, Google sign-in
+  auth/               Accounts: service.py (sign up, login, reset), sessions.py (tokens, rotation, logout),
+                      codes.py (6-digit codes), google.py (Google sign-in)
   users/              Profile and account settings
   conversations/      Consultation threads and messages
-  chat/               Legal answers (placeholder pipeline for now)
+  chat/               Chat turns (service.run_turn) over HTTP and WebSocket; pipeline_client.py is the AI seam
   documents/          Uploads (PDF, DOCX, TXT), listing and deletion
   generated_docs/     Saved answers and generated documents
   caselaw/            Loader for case-law data files in data/case_law/
   rag/                Legal sources uploaded by admins
   billing/            Plans, payments (demo) and usage limits
-  admin/              Admin overview, users, analytics, audit log
-  common/             Shared helpers: errors, pagination, security headers, rate limiting, logging, email, file storage
+  admin/              analytics.py (dashboard numbers), users.py (manage people, audit log), health.py (system page)
+  common/             Shared: domain errors, ownership check, rate limiter, mailer, file storage, security headers
 config/               Settings (.env), constants, logging setup
-db/                   Database session, declarative base, Alembic migrations (db/migrations/)
-scripts/              Helper scripts: run_dev.sh, make_admin.py, seed_demo_data.py
+db/                   Database session, declarative base, models list, Alembic migrations (db/migrations/)
+scripts/              run_dev.sh, start.sh (production), make_admin.py, seed_demo_data.py
+docs/adr/             Architecture decisions (why things are the way they are)
+GLOSSARY.md           Domain terms used in code and docs
 tests/                Pytest suite (uses its own temporary database)
 docker/               Dockerfile and Docker Compose files (dev and production)
 data/case_law/        Put case-law export files here (.json, .jsonl, .csv)
 storage/documents/    Uploaded files are saved here (kept out of git)
-requirements-lock.txt Exact package versions the project was tested with
+requirements-lock.txt Exact package versions (with hashes) the project is tested and deployed with
+requirements-dev.txt  Test tools
 pyproject.toml        Package list and project metadata
 alembic.ini           Alembic (migrations) settings
 .env.example          Template for your local .env file
@@ -68,43 +74,49 @@ alembic.ini           Alembic (migrations) settings
 
 ## Requirements
 
-- **Python 3.10 or newer.** Python 3.11 is the tested version. Check with `python3 --version`.
-  Python 3.9 fails with `TypeError: unsupported operand type(s) for |`.
+- **Python 3.11** (3.11 to 3.13 work). Check with `python3 --version`.
 - **pip** and **venv** (included with Python).
 - **Git**.
-- **Docker Desktop** (optional). Only needed for PostgreSQL or the full Docker setup.
+- **Docker Desktop**, for the local PostgreSQL database.
 
-## Quick start (SQLite, no Docker)
+## Quick start
 
 Run these commands inside the `legal-advisory-system-backend` folder.
 
 ```bash
-# 1. Create a virtual environment and activate it
+# 1. Start PostgreSQL (once; it keeps running in the background)
+docker run -d --name legal-chatbot-postgres -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=legal_chatbot \
+  -v legal_chatbot_pgdata:/var/lib/postgresql/data postgres:16-alpine
+
+# 2. Create a virtual environment and activate it
 python3 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 
-# 2. Install the exact tested packages
-pip install -r requirements-lock.txt
+# 3. Install the exact tested packages, plus the test tools
+pip install --require-hashes -r requirements-lock.txt
+pip install -r requirements-dev.txt
 
-# 3. Create your local settings file and edit it (see Environment variables below)
+# 4. Create your local settings file (see Environment variables below)
 cp .env.example .env
-#   Set JWT_SECRET_KEY to a long random string
+python3 -c "import secrets; print(secrets.token_urlsafe(48))"   # paste this as JWT_SECRET_KEY in .env
 
-# 4. Create the database tables (creates app.db)
+# 5. Create the database tables
 alembic upgrade head
 
-# 5. Start the API
+# 6. Start the API
 bash scripts/run_dev.sh
 
-# 6. Check it is running (in a second terminal)
+# 7. Check it is running (in a second terminal)
 curl http://localhost:8000/health
-# {"status": "ok", "env": "development"}
+# {"status": "ok"}
 ```
 
 Interactive API docs are at <http://localhost:8000/docs> while `APP_ENV=development`.
 
-**Important:** `.env` and `app.db` are never stored in git. Every new clone needs its own `.env`
-and its own database (step 3 and step 4).
+**Important:** `.env` is never stored in git. Every new clone needs its own `.env` and database.
+To try the API without Docker, set `DATABASE_URL=sqlite+aiosqlite:///./app.db` instead; SQLite is fine
+for a quick look but production and the tests in CI use PostgreSQL.
 
 ## Environment variables
 
@@ -112,11 +124,16 @@ Settings are read from `.env` in the backend folder. `.env.example` lists every 
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `JWT_SECRET_KEY` | **Yes** | Secret used to sign login tokens. Use a long random value. The app will not start without it. |
-| `DATABASE_URL` | **Yes** | Database address. Default for quick start: `sqlite+aiosqlite:///./app.db` |
-| `APP_ENV` | No | `development` (default) shows `/docs`. Use `production` to hide it. |
-| `DEBUG` | No | `true` or `false` |
-| `CORS_ORIGINS` | No | Comma-separated web app addresses allowed to call the API. Default for local work: `http://localhost:3000,http://127.0.0.1:3000` |
+| `JWT_SECRET_KEY` | **Yes** | Secret used to sign login tokens: a random value of 32+ characters. Outside development the app refuses to start with a short or example value. |
+| `DATABASE_URL` | **Yes** | Database address, e.g. `postgresql+asyncpg://postgres:postgres@localhost:5432/legal_chatbot`. A Render-style `postgres://...` URL is converted automatically. |
+| `APP_ENV` | No | Defaults to `production` (safe: no `/docs`, no stack traces). Set `development` locally. |
+| `DEBUG` | No | `true` logs SQL statements, and only in development. Default `false`. |
+| `CORS_ORIGINS` | **Yes in production** | Comma-separated web app addresses allowed to call the API, e.g. `http://localhost:3000`. `*` is refused outside development. |
+| `BILLING_DEMO_MODE` | No | `true` lets `POST /billing/checkout` activate a plan **without payment** (demo only). Default `false`: checkout answers 403. |
+| `CODE_HMAC_KEY` | No | Key for hashing the emailed codes. Defaults to one derived from `JWT_SECRET_KEY`. |
+| `RATE_LIMIT_ENABLED` | No | `true` (default). Request limits on login, sign up, codes, chat and uploads. |
+| `DB_POOL_SIZE`, `DB_MAX_OVERFLOW` | No | Database connections per worker (default 5 + 5). Keep workers × total under your database's limit. |
+| `STORAGE_DIR` | No | Where uploaded and generated files are saved (default `storage/documents`) |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | No | Login token lifetime (default 30) |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | No | Refresh token lifetime (default 7) |
 | `MAX_UPLOAD_SIZE_MB` | No | Largest allowed upload (default 20) |
@@ -126,10 +143,7 @@ Settings are read from `.env` in the backend folder. `.env.example` lists every 
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM` | No | Real email through SMTP (used when `BREVO_API_KEY` is empty). **Leave all email settings empty in development:** codes are printed in the terminal instead. |
 | `EMAIL_VERIFICATION_REQUIRED` | No | `true` (default): new accounts must enter the 6-digit code emailed at sign up before they can log in. `false` skips this. |
 | `PASSWORD_RESET_CODE_MINUTES` | No | Lifetime of sign-up, password reset and email-change codes (default 15) |
-| `REDIS_URL` | No | Reserved for production rate limiting. Not used yet. |
 
-For PostgreSQL, change `DATABASE_URL` to the commented example in `.env.example` and start Postgres
-(see [Docker](#docker)).
 
 ## Database and migrations
 
@@ -145,16 +159,20 @@ Migrations live in `db/migrations/versions/`. They must be run in order, and Ale
 Do **not** use `alembic revision --autogenerate` for the existing tables. They are already written as
 migrations. Only use it when you add a new model, and review the file before running it.
 
-The current latest migration is `f1a2b3c4d5e6` (billing, RAG, structured answers).
+The current latest migration is `c4d5e6f7a8b9` (sessions and rate limits). Before it,
+`b3c4d5e6f7a8` added cascading deletes and lowercased every stored email; it stops with a clear message
+if two accounts differ only by capitalisation, so merge those first.
 
-**Deleting the local database** (for example, to start fresh) is safe in development:
+`alembic check` must print "No new upgrade operations detected": CI fails if the models and the
+migrations disagree. Every model is imported in `db/models.py`; add new ones there.
+
+**Starting fresh locally** (removes all local accounts and data; never on a shared database):
 
 ```bash
-rm app.db
+docker exec legal-chatbot-postgres dropdb -U postgres legal_chatbot
+docker exec legal-chatbot-postgres createdb -U postgres legal_chatbot
 alembic upgrade head
 ```
-
-This removes all local accounts and data. Do not do it on a shared or production database.
 
 ## Running the API
 
@@ -162,7 +180,8 @@ This removes all local accounts and data. Do not do it on a shared or production
 |---|---|
 | `bash scripts/run_dev.sh` | Development. Reloads automatically when code changes. Port 8000. |
 | `uvicorn app.main:app --port 8000` | Same as above, without the helper script |
-| `docker compose -f docker/docker-compose.yml up --build` | Full Docker setup (PostgreSQL, Redis, API) |
+| `docker compose -f docker/docker-compose.yml up --build` | Full Docker setup (PostgreSQL and API) |
+| `sh scripts/start.sh` | Production: runs migrations, then uvicorn with several workers behind a proxy |
 
 The web app expects the API at `http://localhost:8000`. Set `NEXT_PUBLIC_API_URL` in the web app
 (see its README).
@@ -180,23 +199,26 @@ Run these from the backend folder, with the virtual environment active.
 
 ## Running the tests
 
-```bash
-pytest -q
-```
-
-The tests use a temporary SQLite database. They never touch `app.db`. All tests should pass.
-
-To run the same tests on PostgreSQL, point `TEST_DATABASE_URL` at an **empty, throwaway** database
-(every table is dropped at the end, so never use your real one):
+The real check runs on PostgreSQL, through the migrations. Create a **throwaway** test database once
+(its name must contain `test`: the tests wipe it), then run:
 
 ```bash
-TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/legal_chatbot_test pytest
+docker exec legal-chatbot-postgres createdb -U postgres legal_chatbot_test    # once
+TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/legal_chatbot_test pytest -q -p no:logging
 ```
+
+Without `TEST_DATABASE_URL`, `pytest -q` uses a temporary SQLite file (quick, but it cannot catch
+PostgreSQL-only problems). Add `--cov` for a coverage report. Email goes to an in-memory outbox and
+uploads to a temporary folder, so tests never send mail or touch your files.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs, on every pull request: migrations up, `alembic check`,
+migrations down and up again, the tests on PostgreSQL with coverage, and the tests on SQLite.
 If one fails, copy the test name and the error text when you ask for help.
 
 ## Docker
 
-Docker runs PostgreSQL and Redis for you. Install Docker Desktop first.
+Docker runs PostgreSQL (and optionally the API) for you. Install Docker Desktop first.
+Ports are published on `127.0.0.1` only, so the database is not reachable from your network.
 
 **Development (code is mounted, so changes reload):**
 
@@ -217,7 +239,9 @@ docker compose -f docker/docker-compose.prod.yml up --build -d
 ```
 
 Production needs `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB` in `.env`. Do not use the
-development passwords in production.
+development passwords in production. The image runs as a non-root user, installs the hash-checked
+lock file, runs `alembic upgrade head` on start, and contains no `.env`, database or uploads
+(see `.dockerignore`). Put a TLS proxy (Caddy, nginx) in front of port 8000.
 
 ## API overview
 
@@ -226,10 +250,10 @@ All routes below are on the same server, for example `http://localhost:8000/auth
 | Prefix | Area | Routes |
 |---|---|---|
 | `/health` | Health check | `GET /health` |
-| `/auth` | Sign up, email verification, login, tokens, password reset, Google sign-in | `POST /auth/register`, `POST /auth/verify-email`, `POST /auth/resend-verification`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/google` |
-| `/users` | Your profile and account settings | `GET /users/me`, `PATCH /users/me`, `DELETE /users/me`, `POST /users/me/change-password`, `POST /users/me/change-email`, `POST /users/me/change-email/confirm` |
+| `/auth` | Sign up, email verification, login, tokens, password reset, Google sign-in | `POST /auth/register`, `POST /auth/verify-email`, `POST /auth/resend-verification`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/logout-all`, `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/google` |
+| `/users` | Your profile and account settings | `GET /users/me`, `PATCH /users/me`, `POST /users/me/delete`, `DELETE /users/me`, `POST /users/me/change-password`, `POST /users/me/change-email`, `POST /users/me/change-email/confirm` |
 | `/conversations` | Consultation threads | `POST /conversations`, `GET /conversations`, `GET /conversations/with-messages`, `GET /conversations/{id}`, `GET /conversations/{id}/messages`, `DELETE /conversations/{id}` |
-| `/chat` | Send a question and get an answer | `POST /chat/{conversation_id}/message` |
+| `/chat` | Send a question and get an answer | `POST /chat/{conversation_id}/message`, WebSocket `/chat/{conversation_id}/stream` |
 | `/documents` | Upload, list and delete your documents | `POST /documents/upload`, `GET /documents`, `DELETE /documents/{document_id}` |
 | `/documents/generated` | Saved answers, generated documents, case-law status | `GET /documents/generated`, `POST /documents/generated`, `GET /documents/generated/{doc_id}/download`, `DELETE /documents/generated/{doc_id}`, `GET /documents/generated/case-law/status`, `POST /documents/generated/case-law` |
 | `/billing` | Plans and checkout (demo) | `GET /billing/plans`, `GET /billing/subscription`, `POST /billing/checkout` |
@@ -247,14 +271,48 @@ Most routes need a login token: send `Authorization: Bearer <access_token>`.
 3. `POST /auth/resend-verification` with `{"email"}` sends a new code (at most one a minute). Only the
    newest code works.
 
-Rules: codes expire after 15 minutes, and 5 wrong tries cancel a code. Until the email is verified,
-`POST /auth/login` with the right password returns **`403`** (a wrong password is still `401`).
-Registering again with an unverified email returns `409` saying it is waiting for verification.
-Resetting the password with an emailed code, or signing in with Google, also counts as verifying.
-Accounts created before this feature are already marked verified.
+Rules: codes expire after 15 minutes, 5 wrong tries cancel a code, and at most 10 codes of a kind are
+sent per account per day. Until the email is verified, `POST /auth/login` with the right password returns
+**`403`** (a wrong password is still `401`). Registering an email that already has an account returns
+`409`. Resetting the password with an emailed code, or signing in with Google, also counts as verifying.
+Signing in with Google to an account that was never verified removes the password set on it (someone
+may have registered the address before its owner) and ends its sessions; the owner is emailed.
 
-Free plan: 6 questions, then a 6 hour wait. The server enforces this and returns HTTP 402 when the
-limit is reached.
+### Deleting an account (two steps)
+
+1. `POST /users/me/delete` with `{"email", "password"}` (logged in). A wrong email or password returns
+   `403` and sends nothing; otherwise a 6-digit code is emailed to the account's address.
+2. `DELETE /users/me` with `{"code"}` closes the account (`204`) and ends every session. Same code rules
+   as sign up: 15 minutes, 5 tries, one new code a minute.
+
+### Tokens and sessions
+
+- Access tokens last 30 minutes; refresh tokens 7 days.
+- **Refresh tokens are single use.** `POST /auth/refresh` returns a new pair; store the new refresh token.
+  Using an old one again is treated as theft and ends that session (both tokens stop working).
+- `POST /auth/logout` ends one session; `POST /auth/logout-all` (logged in) ends every session.
+- Changing or resetting the password, changing the email, deleting the account, or being deactivated by
+  an admin ends every session at once.
+
+### Chat over WebSocket
+
+Connect to `/chat/{conversation_id}/stream`, then send `{"type": "auth", "token": "<access token>"}` as the
+first message (within 10 seconds). The server answers `{"type": "ready"}`. Then send
+`{"question": "..."}`; the answer arrives as `{"delta": "...", "done": false}` chunks, the last with
+`"done": true`. Errors arrive as `{"error": "...", "status": 402}`. `?token=` in the URL still works for
+older clients but puts the token in server logs, so avoid it. Browsers must connect from an origin in
+`CORS_ORIGINS`.
+
+### Errors and limits
+
+- Someone else's conversation, document or generated file answers **404** (as if it did not exist).
+- Too many requests answers **429** with a `Retry-After` header. Limits (per window): login 10 per email
+  / 15 min and 30 per IP / 5 min; sign up 20 per IP / hour; code emails 5 per email / hour; code checks
+  10 per email / 15 min; chat 20 per user / minute; uploads and generated documents 30 per user / 10 min.
+  They are in `app/common/rate_limiter.py`.
+- Free plan: 6 questions, then a 6 hour wait. **402** when the limit is reached; a failed answer does
+  not use up a question.
+- Checkout answers **403** unless `BILLING_DEMO_MODE=true`.
 
 ## Troubleshooting
 
@@ -264,21 +322,53 @@ limit is reached.
 | `no such table: users` (or any "no such table") | Migrations were not run on this database | `alembic upgrade head` |
 | `TypeError: unsupported operand type(s) for |` | Python is older than 3.10 | Install Python 3.11 and create the virtual environment again |
 | `ModuleNotFoundError: No module named 'app'` or `'config'` | Command run from the wrong folder | `cd legal-advisory-system-backend` first |
-| `ModuleNotFoundError` for another package | Packages not installed, or installed outside the virtual environment | Activate `.venv`, then `pip install -r requirements-lock.txt` |
+| `ModuleNotFoundError` for another package | Packages not installed, or installed outside the virtual environment | Activate `.venv`, then `pip install --require-hashes -r requirements-lock.txt` |
 | `Address already in use` on port 8000 | Another API is still running | Stop it, or use another port: `uvicorn app.main:app --port 8001` |
 | Browser says CORS error | Web app address missing from `CORS_ORIGINS` | Add it in `.env`, then restart the API |
 | `alembic upgrade head` fails on a Postgres URL | Postgres is not running | `docker compose -f docker/docker-compose.yml up postgres -d` |
-| Sign-up or reset code never arrives | No email service set (normal in development) | Look in the API terminal (on Render: the Logs tab) for the printed code |
-| Code never arrives on Render, logs show `verification_email_failed` | Brevo key or sender is wrong, or SMTP is blocked on the free plan | Set `BREVO_API_KEY`, and set `EMAIL_FROM` to a sender verified in Brevo |
-| `401 Unauthorized` after a while | Access token expired | The web app refreshes it automatically. Otherwise log in again. |
+| `Unsafe configuration for APP_ENV=production` on start | Weak `JWT_SECRET_KEY` or `CORS_ORIGINS=*` outside development | Set a random 32+ character secret and the real web app address (or `APP_ENV=development` locally) |
+| Sign-up or reset code never arrives in development | No email service set (normal) | Look in the API terminal for the printed code |
+| Code never arrives on Render, logs show `email_failed` or `email_not_sent_no_mailer` | No mail service, or the Brevo key/sender is wrong (SMTP is blocked on the free plan) | Set `BREVO_API_KEY`, and set `EMAIL_FROM` to a sender verified in Brevo. Codes are never printed outside development. |
+| `401 Unauthorized` after a while | Access token expired, or the session was ended | The web app refreshes it automatically. Otherwise log in again. |
+| `429 Too Many Requests` | A rate limit was reached | Wait for the number of seconds in `Retry-After` |
+| `/docs` gives 404 | `APP_ENV` is not `development` | Set `APP_ENV=development` in your local `.env` |
+
+## Security model
+
+- **Passwords:** bcrypt (cost 12), 8 to 72 bytes. Unknown emails take as long to reject as wrong passwords.
+- **Tokens:** HS256 only, with issuer, audience, id and the user's token version checked on every request.
+- **Codes:** 6 digits, stored as a keyed hash, 5 attempts counted atomically (parallel guesses can't
+  get more), 15 minutes, newest only, daily cap. Responses never reveal whether an email is registered
+  (except sign up, which must say the email is taken).
+- **Access:** every owned row is fetched by id *and* owner (`app/common/ownership.py`); admin routes
+  need an admin account; admins can't change themselves or other admins.
+- **Uploads:** PDF, DOCX or TXT, checked by content, read in chunks up to the size limit, parsed in a
+  worker thread with a zip-bomb check; stored under random names; never served back.
+- **Data:** emails are stored lowercased (unique), deleting a user cascades in the database
+  (docs/adr/0002), SQL parameters are never logged outside development.
+- **HTTP:** strict security headers (CSP, HSTS, no-store on account routes), CORS limited to listed
+  origins without credentials, generic 500 errors, no docs or stack traces outside development.
+
+Design decisions are recorded in `docs/adr/`.
+
+## Deploying (Render)
+
+1. Create a PostgreSQL database and a Web Service for this repo.
+2. Start command: `sh scripts/start.sh` (it runs the migrations, then the server with `--proxy-headers`
+   so rate limits see real client addresses). Or deploy the Docker image.
+3. Environment: `DATABASE_URL` (Render's internal URL is fine as is), `JWT_SECRET_KEY` (random),
+   `APP_ENV=production`, `CORS_ORIGINS=https://<your web app>`, `BREVO_API_KEY` and `EMAIL_FROM`,
+   optionally `GOOGLE_CLIENT_IDS`, `BILLING_DEMO_MODE=true` for a demo, `WEB_CONCURRENCY=2`.
+4. After the first deploy with this version, everyone has to log in again once (tokens now carry more
+   checks).
 
 ## Current limits
 
 - **Chat answers are placeholders** until the AI/GraphRAG pipeline is connected. The hook is in
   `app/chat/pipeline_client.py`.
 - **`data/case_law/` is empty.** Add your export files there to use the case-law loader.
-- **Checkout is a demo.** It activates the plan without charging a card.
+- **Checkout is a demo** (only with `BILLING_DEMO_MODE=true`). A real gateway must activate plans from a
+  signed webhook.
 - **Legal sources uploaded by admins are stored and tracked, but not yet indexed** for search.
-- **Redis is not used yet.** Rate limits are in memory, so they reset when the server restarts.
-- **Email codes (sign up, password reset, email change) are printed to the terminal** unless Brevo or SMTP
-  settings are added.
+- **Email codes are printed to the terminal in development** unless Brevo or SMTP settings are added.
+  Outside development nothing is sent without a mail service.

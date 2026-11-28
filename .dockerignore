@@ -1,0 +1,24 @@
+# Read from the build context root (docker build -f docker/Dockerfile .).
+# Keep secrets, local data and tooling out of the image.
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+storage/
+data/
+.venv/
+venv/
+.git/
+.github/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.egg-info/
+tests/
+docs/
+.DS_Store
+.claude/

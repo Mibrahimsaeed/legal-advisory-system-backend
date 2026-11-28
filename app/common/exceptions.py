@@ -1,28 +1,79 @@
-from fastapi import HTTPException, status
+"""
+Domain errors.
+
+Services raise these; they know nothing about HTTP. One exception handler in
+app/main.py turns them into JSON responses ({"detail": ...}) with the status
+code below, and the chat WebSocket turns them into {"error": ...} frames.
+"""
 
 
-class AppException(HTTPException):
-    """Base class for our own app-specific errors, so routers can raise
-    something more descriptive than a bare HTTPException."""
-    def __init__(self, status_code: int, detail: str):
-        super().__init__(status_code=status_code, detail=detail)
+class AppError(Exception):
+    status_code: int = 400
+    default_detail: str = "Bad request"
+
+    def __init__(self, detail: str | None = None):
+        self.detail = detail or self.default_detail
+        super().__init__(self.detail)
 
 
-class NotFoundError(AppException):
-    def __init__(self, detail: str = "Resource not found"):
-        super().__init__(status.HTTP_404_NOT_FOUND, detail)
+class BadRequestError(AppError):
+    status_code = 400
+    default_detail = "Bad request"
 
 
-class UnauthorizedError(AppException):
-    def __init__(self, detail: str = "Invalid credentials"):
-        super().__init__(status.HTTP_401_UNAUTHORIZED, detail)
+class UnauthorizedError(AppError):
+    status_code = 401
+    default_detail = "Invalid credentials"
 
 
-class ForbiddenError(AppException):
-    def __init__(self, detail: str = "You don't have access to this resource"):
-        super().__init__(status.HTTP_403_FORBIDDEN, detail)
+class PaymentRequiredError(AppError):
+    status_code = 402
+    default_detail = "Payment required"
 
 
-class ConflictError(AppException):
-    def __init__(self, detail: str = "Resource already exists"):
-        super().__init__(status.HTTP_409_CONFLICT, detail)
+class ForbiddenError(AppError):
+    status_code = 403
+    default_detail = "You don't have access to this resource"
+
+
+class NotFoundError(AppError):
+    status_code = 404
+    default_detail = "Resource not found"
+
+
+class ConflictError(AppError):
+    status_code = 409
+    default_detail = "Resource already exists"
+
+
+class PayloadTooLargeError(AppError):
+    status_code = 413
+    default_detail = "The request is too large"
+
+
+class UnsupportedMediaTypeError(AppError):
+    status_code = 415
+    default_detail = "Unsupported file type"
+
+
+class UnprocessableError(AppError):
+    status_code = 422
+    default_detail = "The request could not be processed"
+
+
+class RateLimitedError(AppError):
+    status_code = 429
+    default_detail = "Too many requests. Please wait a moment and try again."
+
+    def __init__(self, detail: str | None = None, retry_after: int = 60):
+        super().__init__(detail)
+        self.retry_after = retry_after
+
+
+class ServiceUnavailableError(AppError):
+    status_code = 503
+    default_detail = "This service is not available right now"
+
+
+class InvalidCodeError(BadRequestError):
+    default_detail = "Invalid or expired code"

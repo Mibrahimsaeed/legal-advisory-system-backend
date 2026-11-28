@@ -110,5 +110,5 @@ async def test_client_supplied_conversation_id(client, make_user):
     # The same id can't be taken again, by anyone, and can't be hijacked.
     assert (await client.post("/conversations", headers=h, json={"id": cid})).status_code == 409
     assert (await client.post("/conversations", headers=other, json={"id": cid})).status_code == 409
-    assert (await client.post(f"/chat/{cid}/message", headers=other, json={"question": "x"})).status_code == 403
+    assert (await client.post(f"/chat/{cid}/message", headers=other, json={"question": "x"})).status_code == 404
     assert (await client.post("/conversations", headers=h, json={"id": "not-a-uuid"})).status_code == 422

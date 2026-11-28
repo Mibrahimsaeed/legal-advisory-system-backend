@@ -4,13 +4,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.caselaw import repository as caselaw
-from app.common.exceptions import AppException, ForbiddenError, NotFoundError
+from app.common.exceptions import BadRequestError, NotFoundError
+from app.common.ownership import get_owned
 from app.common.storage_client import delete_file, download_file, upload_file
 from app.conversations import service as conversations_service
 from app.conversations.models import Conversation, Message
 from app.generated_docs import builders
 from app.generated_docs.models import GeneratedDocument
-from fastapi import status as http_status
 
 MIME = {
     "pdf": "application/pdf",
@@ -43,7 +43,11 @@ async def _save(
         source_title=conversation.title[:255] if conversation else None,
     )
     db.add(doc)
-    await db.commit()
+    try:
+        await db.commit()
+    except BaseException:
+        delete_file(storage_key)
+        raise
     await db.refresh(doc)
     return doc
 
@@ -81,7 +85,7 @@ async def generate_from_chat(
 
     # whole conversation
     if not messages:
-        raise AppException(http_status.HTTP_400_BAD_REQUEST, "This conversation has no messages yet")
+        raise BadRequestError("This conversation has no messages yet")
     blocks = [
         ("title", conversation.title),
         ("meta", builders.generated_on_line()),
@@ -140,12 +144,7 @@ async def list_generated(db: AsyncSession, user_id: str) -> list[GeneratedDocume
 
 
 async def get_or_404(db: AsyncSession, doc_id: str, user_id: str) -> GeneratedDocument:
-    doc = (await db.execute(select(GeneratedDocument).where(GeneratedDocument.id == doc_id))).scalar_one_or_none()
-    if doc is None:
-        raise NotFoundError("Document not found")
-    if doc.user_id != user_id:
-        raise ForbiddenError("You don't have access to this document")
-    return doc
+    return await get_owned(db, GeneratedDocument, doc_id, user_id, "Document")
 
 
 def read_bytes(doc: GeneratedDocument) -> bytes:
@@ -156,6 +155,6 @@ def read_bytes(doc: GeneratedDocument) -> bytes:
 
 
 async def delete(db: AsyncSession, doc: GeneratedDocument) -> None:
-    delete_file(doc.storage_key)
     await db.delete(doc)
     await db.commit()
+    delete_file(doc.storage_key)

@@ -7,22 +7,13 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from config.settings import get_settings
-from db.base import Base
-
-# --- Import every model module here so Base.metadata is fully populated
-# for autogenerate. Add new imports as new feature modules gain models. ---
-from app.users.models import AccountDeletionCode, EmailChangeCode, User  # noqa: F401
-from app.conversations.models import Conversation, Message  # noqa: F401
-from app.documents.models import Document  # noqa: F401
-from app.auth.models import EmailVerificationCode, PasswordResetCode  # noqa: F401
-from app.admin.models import AdminAuditLog  # noqa: F401
-from app.generated_docs.models import GeneratedDocument  # noqa: F401
-from app.billing.models import Subscription, Payment, FreeUsage  # noqa: F401
-from app.rag.models import RagDocument  # noqa: F401
+# Every model, so Base.metadata is complete for autogenerate / `alembic check`.
+from db.models import Base
 
 config = context.config
 settings = get_settings()
-config.set_main_option("sqlalchemy.url", settings.database_url)
+# "%" must be doubled for configparser (e.g. a URL-encoded password).
+config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
@@ -36,6 +27,8 @@ def run_migrations_offline() -> None:
         url=url,
         target_metadata=target_metadata,
         literal_binds=True,
+        compare_type=True,
+        compare_server_default=True,
         dialect_opts={"paramstyle": "named"},
     )
     with context.begin_transaction():
@@ -43,7 +36,12 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        compare_type=True,
+        compare_server_default=True,
+    )
     with context.begin_transaction():
         context.run_migrations()
 
