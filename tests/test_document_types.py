@@ -1,4 +1,4 @@
-"""Uploads accept only PDF, Word (.docx) and text files, judged by extension AND real contents."""
+"""Uploads accept only PDF, Word (.docx), text and pictures (PNG/JPEG), judged by extension AND real contents."""
 
 import io
 import zipfile
@@ -46,7 +46,7 @@ async def test_extension_is_case_insensitive(client, make_user):
 
 
 @pytest.mark.parametrize("name,data", [
-    ("photo.png", PNG_BYTES), ("photo.jpg", JPEG_BYTES), ("photo.jpeg", JPEG_BYTES), ("anim.gif", b"GIF89a\x01\x00"),
+    ("anim.gif", b"GIF89a\x01\x00"), ("photo.heic", b"\x00\x00\x00\x18ftypheic"),
     ("virus.exe", b"MZ\x90\x00"), ("data.csv", b"a,b\n1,2\n"), ("pack.zip", _zip("a.txt")),
     ("slides.pptx", _zip("ppt/presentation.xml")), ("sheet.xlsx", _zip("xl/workbook.xml")), ("noextension", b"hello"),
 ])
@@ -96,7 +96,7 @@ async def test_admin_rag_upload_uses_the_same_rules(client, make_user):
     data = {"title": "Act", "document_type": "act", "year": "1999", "source": "gazette"}
     fake = await client.post("/admin/rag/documents", headers=admin, data=data, files={"file": ("act.txt", PNG_BYTES, "text/plain")})
     assert fake.status_code == 415
-    image = await client.post("/admin/rag/documents", headers=admin, data=data, files={"file": ("act.png", PNG_BYTES, "image/png")})
-    assert image.status_code == 415
+    broken = await client.post("/admin/rag/documents", headers=admin, data=data, files={"file": ("act.png", PNG_BYTES, "image/png")})
+    assert broken.status_code == 415  # PNG signature, but not a readable picture
     ok = await client.post("/admin/rag/documents", headers=admin, data=data, files={"file": ("act.docx", DOCX_BYTES, "application/octet-stream")})
     assert ok.status_code == 202

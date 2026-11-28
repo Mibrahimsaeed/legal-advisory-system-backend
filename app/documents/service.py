@@ -1,11 +1,12 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.exceptions import PayloadTooLargeError
+from app.common.exceptions import OcrUnavailableError, PayloadTooLargeError
 from app.common.ownership import get_owned
 from app.common.storage_client import delete_file, upload_file
 from app.common.text import clean_filename
-from app.documents.file_types import detect_document_type
+from app.documents.file_types import PICTURE_TYPES, detect_document_type
+from app.documents.ocr import get_ocr
 from app.documents.models import Document, DocumentStatus
 from app.documents.parser import extract_text_async
 from config.settings import get_settings
@@ -15,11 +16,15 @@ NO_TEXT_MESSAGE = "No readable text was found in this file."
 
 def validate_upload(filename: str, file_bytes: bytes) -> str:
     """Check size, extension and contents. Returns the file's real MIME type (the
-    client-supplied content-type is ignored: it can be faked)."""
+    client-supplied content-type is ignored: it can be faked). Pictures are
+    refused up front when this server can't read them (no OCR installed)."""
     settings = get_settings()
     if len(file_bytes) > settings.max_upload_bytes:
         raise PayloadTooLargeError(f"File exceeds the {settings.max_upload_size_mb}MB upload limit.")
-    return detect_document_type(filename, file_bytes)
+    mime_type = detect_document_type(filename, file_bytes)
+    if mime_type in PICTURE_TYPES and not get_ocr().available():
+        raise OcrUnavailableError()
+    return mime_type
 
 
 async def upload_document(db: AsyncSession, user_id: str, filename: str | None, file_bytes: bytes) -> Document:

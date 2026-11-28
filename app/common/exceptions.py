@@ -94,3 +94,7 @@ class ServiceUnavailableError(AppError):
 
 class InvalidCodeError(BadRequestError):
     default_detail = "Invalid or expired code"
+
+
+class OcrUnavailableError(ServiceUnavailableError):
+    default_detail = "Reading text from pictures isn't available on this server right now. Upload a PDF or Word file instead."

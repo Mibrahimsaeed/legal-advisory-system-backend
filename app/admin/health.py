@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.admin.queries import count_rows
 from app.chat.pipeline_client import get_pipeline
 from app.common.email_client import get_mailer
+from app.documents.ocr import get_ocr
 from app.conversations.models import Conversation, Message
 from app.documents.models import Document
 from app.generated_docs.models import GeneratedDocument
@@ -38,6 +39,7 @@ async def get_system(db: AsyncSession) -> dict:
         db_status,
         {"name": "AI answer pipeline", **get_pipeline().status()},
         {"name": "Email", **get_mailer().status()},
+        {"name": "Picture reading (OCR)", **get_ocr().status()},
         {
             "name": "Google sign-in",
             "status": "ok" if google_ids else "not_configured",

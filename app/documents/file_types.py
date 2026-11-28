@@ -1,5 +1,6 @@
 """
-Which files may be uploaded (PDF, Word .docx, plain text) and how they are checked.
+Which files may be uploaded (PDF, Word .docx, plain text, PNG/JPEG pictures)
+and how they are checked.
 
 The browser's content-type header is only a hint and is easy to fake (an image
 renamed to notes.txt still says "text/plain"). So a file is accepted only when
@@ -16,9 +17,12 @@ from app.common.exceptions import BadRequestError, UnsupportedMediaTypeError
 PDF = "application/pdf"
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 TXT = "text/plain"
+PNG = "image/png"
+JPEG = "image/jpeg"
+PICTURE_TYPES = frozenset({PNG, JPEG})  # read with OCR (app/documents/ocr.py)
 
-EXTENSION_TYPES = {".pdf": PDF, ".docx": DOCX, ".txt": TXT}
-ALLOWED_MESSAGE = "Only PDF, Word (.docx) and text (.txt) files can be uploaded."
+EXTENSION_TYPES = {".pdf": PDF, ".docx": DOCX, ".txt": TXT, ".png": PNG, ".jpg": JPEG, ".jpeg": JPEG}
+ALLOWED_MESSAGE = "Only PDF, Word (.docx), text (.txt) and picture (.png, .jpg) files can be uploaded."
 
 _PDF_MARKER = b"%PDF-"
 _PDF_HEADER_WINDOW = 1024  # the PDF spec allows a little junk before the marker
@@ -49,8 +53,32 @@ def _is_text(data: bytes) -> bool:
     return True
 
 
-_CHECKS = {PDF: _is_pdf, DOCX: _is_docx, TXT: _is_text}
-_LABELS = {PDF: "PDF", DOCX: "Word (.docx)", TXT: "text"}
+def _is_picture(data: bytes, signature: bytes, pillow_format: str) -> bool:
+    """Right signature AND Pillow can parse it (header and structure, without decoding pixels)."""
+    if not data.startswith(signature):
+        return False
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            if image.format != pillow_format:
+                return False
+            image.verify()
+    except Image.DecompressionBombError:
+        return True  # a real picture, just too big: the parser refuses it with a clearer message
+    except Exception:
+        return False
+    return True
+
+
+_CHECKS = {
+    PDF: _is_pdf,
+    DOCX: _is_docx,
+    TXT: _is_text,
+    PNG: lambda data: _is_picture(data, b"\x89PNG\r\n\x1a\n", "PNG"),
+    JPEG: lambda data: _is_picture(data, b"\xff\xd8\xff", "JPEG"),
+}
+_LABELS = {PDF: "PDF", DOCX: "Word (.docx)", TXT: "text", PNG: "PNG picture", JPEG: "JPEG picture"}
 
 
 def detect_document_type(filename: str, file_bytes: bytes) -> str:

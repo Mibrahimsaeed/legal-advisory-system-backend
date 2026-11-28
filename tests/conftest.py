@@ -78,10 +78,12 @@ _prepare_postgres(os.environ["DATABASE_URL"])
 
 from app.auth import google  # noqa: E402
 from app.common import email_client, storage_client  # noqa: E402
+from app.documents import ocr  # noqa: E402
 from app.common.email_client import InMemoryMailer  # noqa: E402
 from app.main import app  # noqa: E402
 from db.models import Base, User  # noqa: E402
 from db.session import AsyncSessionLocal, engine  # noqa: E402
+from tests.helpers import FakeOcr  # noqa: E402
 
 PASSWORD = "testpassword123"
 
@@ -102,6 +104,7 @@ async def _clean_state():
     email_client.set_mailer(InMemoryMailer())
     storage_client.set_storage(None)
     google.set_verifier(None)
+    ocr.set_ocr(FakeOcr())
     yield
 
 

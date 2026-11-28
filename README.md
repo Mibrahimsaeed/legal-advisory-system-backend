@@ -34,6 +34,7 @@ consultations (chat), document uploads, billing and usage limits, the admin area
 | pydantic / pydantic-settings | Request validation and reading `.env` |
 | bcrypt + PyJWT | Password hashing and JWT login tokens |
 | pypdf, python-docx | Text extraction from uploaded PDF and Word files |
+| Tesseract (pytesseract), pypdfium2 | OCR: text from uploaded pictures and scanned PDF pages |
 | structlog | Logging |
 | pytest + httpx | Automated tests (run on PostgreSQL through the real migrations) |
 | Docker Compose | Optional PostgreSQL and API containers |
@@ -49,7 +50,7 @@ app/                  Feature code, one folder per area
   users/              Profile and account settings
   conversations/      Consultation threads and messages
   chat/               Chat turns (service.run_turn) over HTTP and WebSocket; pipeline_client.py is the AI seam
-  documents/          Uploads (PDF, DOCX, TXT), listing and deletion
+  documents/          Uploads (PDF, DOCX, TXT, PNG/JPEG), text extraction and OCR (ocr.py), listing and deletion
   generated_docs/     Saved answers and generated documents
   caselaw/            Loader for case-law data files in data/case_law/
   rag/                Legal sources uploaded by admins
@@ -136,6 +137,9 @@ Settings are read from `.env` in the backend folder. `.env.example` lists every 
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | No | Login token lifetime (default 30) |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | No | Refresh token lifetime (default 7) |
 | `MAX_UPLOAD_SIZE_MB` | No | Largest allowed upload (default 20) |
+| `OCR_LANGUAGES` | No | Tesseract languages for pictures and scanned pages: `eng` (default) or `eng+urd` (the Docker image has both) |
+| `OCR_MAX_PAGES` | No | Scanned PDF pages read with OCR per file (default 10; OCR is slow on small servers) |
+| `TESSERACT_CMD` | No | Path to the `tesseract` program if it is not on `PATH`. Without Tesseract, picture uploads are refused with a clear message |
 | `CASE_LAW_DATA_DIR` | No | Folder for case-law files (default `data/case_law`) |
 | `GOOGLE_CLIENT_IDS` | No | Google sign-in client IDs. Leave empty to turn Google sign-in off. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM` | No | Real email through SMTP. **Use this on your computer**, e.g. Gmail (`smtp.gmail.com`, port 587, a Gmail App Password without spaces). Only used when `BREVO_API_KEY` is empty. |
@@ -342,8 +346,10 @@ older clients but puts the token in server logs, so avoid it. Browsers must conn
   (except sign up, which must say the email is taken).
 - **Access:** every owned row is fetched by id *and* owner (`app/common/ownership.py`); admin routes
   need an admin account; admins can't change themselves or other admins.
-- **Uploads:** PDF, DOCX or TXT, checked by content, read in chunks up to the size limit, parsed in a
-  worker thread with a zip-bomb check; stored under random names; never served back.
+- **Uploads:** PDF, DOCX, TXT or PNG/JPEG pictures, checked by content, read in chunks up to the size limit,
+  parsed one at a time in a worker thread with zip-bomb and 40-megapixel picture limits; pictures and scanned
+  PDF pages are read with Tesseract OCR inside the server (documents never leave it); stored under random
+  names; never served back.
 - **Data:** emails are stored lowercased (unique), deleting a user cascades in the database
   (docs/adr/0002), SQL parameters are never logged outside development.
 - **HTTP:** strict security headers (CSP, HSTS, no-store on account routes), CORS limited to listed
@@ -360,12 +366,15 @@ No code change is needed: any PostgreSQL works.
 1. **Database.** Neon: create a project (region close to Render, e.g. Singapore), open **Connect**,
    switch **Connection pooling off** and copy the connection string. Neon's `?sslmode=require&channel_binding=require`
    is fine as is: the app converts it for asyncpg. (Render PostgreSQL: use its Internal Database URL.)
-2. **Web Service** for this repo (Python 3, root directory empty):
-   - Build command: `pip install --require-hashes -r requirements-lock.txt`
-   - Start command: `sh scripts/start.sh` (runs the migrations, then the server with `--proxy-headers`
-     so rate limits see real client addresses). Or deploy the Docker image.
+2. **Web Service** for this repo, **Docker** runtime (picture uploads need Tesseract, which only the Docker
+   image installs):
+   - Dockerfile path: `docker/Dockerfile`, Docker build context: `.` (root directory empty)
+   - The image runs `sh scripts/start.sh`: the migrations, then the server with `--proxy-headers` so rate
+     limits see real client addresses.
    - Health check path: `/health`
-3. **Environment:** `PYTHON_VERSION=3.11.9`, `APP_ENV=production`, `DATABASE_URL`, `JWT_SECRET_KEY` (random),
+   - (The plain Python runtime, build `pip install --require-hashes -r requirements-lock.txt` and start
+     `sh scripts/start.sh`, also works, but then picture uploads are refused: no OCR.)
+3. **Environment:** `APP_ENV=production`, `DATABASE_URL`, `JWT_SECRET_KEY` (random),
    `CORS_ORIGINS=https://<your web app>`, `BREVO_API_KEY` and `EMAIL_FROM` (Render's free plan blocks SMTP),
    `WEB_CONCURRENCY=1` on the free plan; optionally `GOOGLE_CLIENT_IDS`, `BILLING_DEMO_MODE=true` for a demo.
    The server refuses to start in production without a strong `JWT_SECRET_KEY` and real `CORS_ORIGINS`.

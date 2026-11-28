@@ -56,6 +56,12 @@ class Settings(BaseSettings):
     max_upload_size_mb: int = 20
     storage_dir: str = "storage/documents"
 
+    # OCR for pictures and scanned PDF pages (Tesseract; installed in the Docker image).
+    # Languages are Tesseract codes joined with "+", e.g. "eng" or "eng+urd".
+    ocr_languages: str = "eng"
+    ocr_max_pages: int = Field(default=10, ge=1, le=100)  # scanned pages read per PDF (slow on small servers)
+    tesseract_cmd: str = ""  # path to the tesseract program; empty = find it on PATH
+
     # Case law data (the team's PakistanLawSite export). Put .json, .jsonl or
     # .csv files in this folder. If it is empty, case law requests answer
     # "not available" (cases are never invented).
