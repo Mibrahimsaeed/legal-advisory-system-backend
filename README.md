@@ -353,13 +353,26 @@ Design decisions are recorded in `docs/adr/`.
 
 ## Deploying (Render)
 
-1. Create a PostgreSQL database and a Web Service for this repo.
-2. Start command: `sh scripts/start.sh` (it runs the migrations, then the server with `--proxy-headers`
-   so rate limits see real client addresses). Or deploy the Docker image.
-3. Environment: `DATABASE_URL` (Render's internal URL is fine as is), `JWT_SECRET_KEY` (random),
-   `APP_ENV=production`, `CORS_ORIGINS=https://<your web app>`, `BREVO_API_KEY` and `EMAIL_FROM`,
-   optionally `GOOGLE_CLIENT_IDS`, `BILLING_DEMO_MODE=true` for a demo, `WEB_CONCURRENCY=2`.
-4. After the first deploy with this version, everyone has to log in again once (tokens now carry more
+The backend runs on a free Render Web Service. Render's free PostgreSQL expires after about 30 days,
+so for a long-lived free setup put the database on **Neon** (or Supabase) and point `DATABASE_URL` at it.
+No code change is needed: any PostgreSQL works.
+
+1. **Database.** Neon: create a project (region close to Render, e.g. Singapore), open **Connect**,
+   switch **Connection pooling off** and copy the connection string. Neon's `?sslmode=require&channel_binding=require`
+   is fine as is: the app converts it for asyncpg. (Render PostgreSQL: use its Internal Database URL.)
+2. **Web Service** for this repo (Python 3, root directory empty):
+   - Build command: `pip install --require-hashes -r requirements-lock.txt`
+   - Start command: `sh scripts/start.sh` (runs the migrations, then the server with `--proxy-headers`
+     so rate limits see real client addresses). Or deploy the Docker image.
+   - Health check path: `/health`
+3. **Environment:** `PYTHON_VERSION=3.11.9`, `APP_ENV=production`, `DATABASE_URL`, `JWT_SECRET_KEY` (random),
+   `CORS_ORIGINS=https://<your web app>`, `BREVO_API_KEY` and `EMAIL_FROM` (Render's free plan blocks SMTP),
+   `WEB_CONCURRENCY=1` on the free plan; optionally `GOOGLE_CLIENT_IDS`, `BILLING_DEMO_MODE=true` for a demo.
+   The server refuses to start in production without a strong `JWT_SECRET_KEY` and real `CORS_ORIGINS`.
+4. **Free plan limits:** the service sleeps after 15 minutes idle (first request then takes about a minute),
+   and its disk is temporary, so uploaded and generated files are lost on restart or redeploy
+   (database data is safe).
+5. After the first deploy with this version, everyone has to log in again once (tokens now carry more
    checks).
 
 ## Current limits

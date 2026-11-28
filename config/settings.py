@@ -3,6 +3,7 @@ import hmac
 import warnings
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import parse_qsl, urlencode
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -133,8 +134,18 @@ class Settings(BaseSettings):
                 "DATABASE_URL must be a PostgreSQL URL, e.g. "
                 "postgresql+asyncpg://postgres:postgres@localhost:5432/legal_chatbot (PostgreSQL is the only database)"
             )
-        # asyncpg spells libpq's sslmode=require as ssl=require.
-        return url.replace("sslmode=", "ssl=")
+        # Hosted databases (Render, Neon, Supabase) hand out libpq-style options.
+        # asyncpg spells sslmode=require as ssl=require and has no channel_binding
+        # option (it would fail to connect), so that one is dropped; TLS stays on.
+        base, _, query = url.partition("?")
+        if not query:
+            return url
+        options = [
+            ("ssl" if key == "sslmode" else key, value)
+            for key, value in parse_qsl(query, keep_blank_values=True)
+            if key != "channel_binding"
+        ]
+        return f"{base}?{urlencode(options)}" if options else base
 
     @model_validator(mode="after")
     def _safe_for_environment(self) -> "Settings":

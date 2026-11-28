@@ -364,3 +364,15 @@ def test_settings_defaults_are_safe_and_render_urls_work():
     assert defaults["app_env"] == "production" and defaults["debug"] is False
     assert defaults["billing_demo_mode"] is False and defaults["cors_origins"] == ""
     assert s.code_key != s.jwt_secret_key.encode()
+
+
+def test_neon_and_supabase_urls_work_with_asyncpg():
+    # Neon's copied URL adds channel_binding, which asyncpg does not accept as an option.
+    s = _settings(
+        database_url="postgresql://u:p@ep-x.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
+    )
+    assert s.database_url == "postgresql+asyncpg://u:p@ep-x.ap-southeast-1.aws.neon.tech/neondb?ssl=require"
+    s = _settings(database_url="postgresql://postgres.ref:p@aws-0.pooler.supabase.com:5432/postgres?sslmode=require")
+    assert s.database_url == "postgresql+asyncpg://postgres.ref:p@aws-0.pooler.supabase.com:5432/postgres?ssl=require"
+    s = _settings(database_url="postgresql+asyncpg://u:p@localhost:5432/db")
+    assert s.database_url == "postgresql+asyncpg://u:p@localhost:5432/db"
