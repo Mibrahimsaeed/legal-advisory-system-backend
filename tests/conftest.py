@@ -37,7 +37,7 @@ from db.base import Base  # noqa: E402
 from db.session import AsyncSessionLocal, engine  # noqa: E402
 
 # Import models so Base.metadata knows about every table.
-from app.users.models import User  # noqa: E402, F401
+from app.users.models import AccountDeletionCode, EmailChangeCode, User  # noqa: E402, F401
 from app.conversations.models import Conversation, Message  # noqa: E402, F401
 from app.documents.models import Document  # noqa: E402, F401
 from app.auth.models import EmailVerificationCode, PasswordResetCode  # noqa: E402, F401

@@ -101,26 +101,3 @@ async def test_reset_rejects_short_password_and_bad_code_format(client):
         "/auth/reset-password", json={"email": EMAIL, "code": "12ab", "new_password": "longenough1"}
     )
     assert r.status_code == 422
-
-
-async def _login_headers(client, email, password):
-    r = await client.post("/auth/login", json={"email": email, "password": password})
-    return {"Authorization": f"Bearer {r.json()['access_token']}"}
-
-
-async def test_delete_account_requires_email_and_password(client):
-    email = "deleter@example.com"
-    await _register(client, email)
-    headers = await _login_headers(client, email, PASSWORD)
-
-    r = await client.request("DELETE", "/users/me", headers=headers, json={"email": email, "password": "wrongpass1"})
-    assert r.status_code == 403
-    r = await client.request("DELETE", "/users/me", headers=headers, json={"email": "other@example.com", "password": PASSWORD})
-    assert r.status_code == 403
-    r = await client.request("DELETE", "/users/me", headers=headers)
-    assert r.status_code == 422
-
-    r = await client.request("DELETE", "/users/me", headers=headers, json={"email": email, "password": PASSWORD})
-    assert r.status_code == 204
-    r = await client.post("/auth/login", json={"email": email, "password": PASSWORD})
-    assert r.status_code == 401

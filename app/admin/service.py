@@ -19,7 +19,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin.models import AdminAuditLog
-from app.auth.models import PasswordResetCode
+from app.auth.models import EmailVerificationCode, PasswordResetCode
 from app.billing.models import FreeUsage, Payment, Subscription
 from app.common.exceptions import AppException, NotFoundError
 from app.common.storage_client import delete_file
@@ -27,7 +27,7 @@ from app.conversations.models import Conversation, Message
 from app.documents.models import Document
 from app.generated_docs.models import GeneratedDocument
 from app.rag.models import RagDocument
-from app.users.models import EmailChangeCode, User
+from app.users.models import AccountDeletionCode, EmailChangeCode, User
 from config.settings import get_settings
 
 # Legal areas used to group questions. Simple keyword matching for now; the
@@ -472,7 +472,10 @@ async def delete_user(db: AsyncSession, admin: User, user_id: str) -> None:
 
     conversation_ids = select(Conversation.id).where(Conversation.user_id == user_id)
     await db.execute(delete(Message).where(Message.conversation_id.in_(conversation_ids)))
-    for model in (Conversation, Document, GeneratedDocument, PasswordResetCode, EmailChangeCode, FreeUsage, Subscription):
+    for model in (
+        Conversation, Document, GeneratedDocument, PasswordResetCode, EmailVerificationCode,
+        EmailChangeCode, AccountDeletionCode, FreeUsage, Subscription,
+    ):
         await db.execute(delete(model).where(model.user_id == user_id))
     await db.execute(delete(User).where(User.id == user_id))
     db.add(AdminAuditLog(admin_id=admin.id, action="user_deleted", target_user_id=user_id, detail=email))

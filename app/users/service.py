@@ -145,3 +145,55 @@ async def confirm_email_change(db: AsyncSession, user: User, code: str) -> User:
         ),
     )
     return user
+
+
+# ---------------------------------------------------------------------------
+# Delete account: email + password, then a 6-digit code emailed to the account.
+# ---------------------------------------------------------------------------
+
+from app.auth.service import MAX_CODE_ATTEMPTS as _MAX_ATTEMPTS, _latest_open_code, _new_code  # noqa: E402
+from app.users.models import AccountDeletionCode  # noqa: E402
+
+
+async def request_account_deletion(db: AsyncSession, user: User, email: str, password: str) -> None:
+    """Step 1: re-check identity, then email a 6-digit code to the account's address.
+    During the one-minute resend wait nothing new is sent (the earlier code still works)."""
+    email_matches = email.strip().lower() == user.email.lower()
+    if not email_matches or not verify_password(password, user.hashed_password):
+        raise ForbiddenError("Email or password is incorrect")
+
+    code = await _new_code(db, user.id, AccountDeletionCode)
+    if code is None:
+        return  # one went out less than a minute ago
+    minutes = get_settings().password_reset_code_minutes
+    await send_email(
+        to=user.email,
+        subject="Confirm deleting your Smart Legal Advisory account",
+        body=(
+            f"Hello{(' ' + user.full_name) if user.full_name else ''},\n\n"
+            f"Your account deletion code is: {code}\n\n"
+            f"Enter it in the app to permanently close your account. It expires in {minutes} minutes.\n\n"
+            "If you didn't ask to delete your account, don't share this code with anyone and "
+            "change your password, because someone else knows it.\n\n"
+            "Smart Legal Advisory System"
+        ),
+    )
+
+
+async def confirm_account_deletion(db: AsyncSession, user: User, code: str) -> None:
+    """Step 2: the emailed code. On success the account is closed (deactivated)."""
+    invalid = AppException(http_status.HTTP_400_BAD_REQUEST, "Invalid or expired code")
+
+    pending = await _latest_open_code(db, user.id, AccountDeletionCode)
+    if pending is None or _as_utc(pending.expires_at) < datetime.now(timezone.utc):
+        raise invalid
+
+    if not hmac.compare_digest(pending.code_hash, _hash_code(code)):
+        pending.attempts += 1
+        if pending.attempts >= _MAX_ATTEMPTS:
+            pending.used = True  # too many wrong guesses: this code is dead
+        await db.commit()
+        raise invalid
+
+    pending.used = True
+    await deactivate_user(db, user)  # commits both

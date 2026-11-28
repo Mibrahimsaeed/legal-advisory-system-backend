@@ -4,11 +4,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.dependencies import get_current_user, get_db
 from app.users import service
 from app.users.models import User
-from app.auth.password import verify_password
-from app.common.exceptions import ForbiddenError
 from app.users.schemas import (
     ChangeEmailRequest,
     ChangePasswordRequest,
+    ConfirmDeleteAccountRequest,
     ConfirmEmailChangeRequest,
     DeleteAccountRequest,
     MessageResponse,
@@ -33,18 +32,27 @@ async def update_my_profile(
     return await service.update_user_profile(db, user, payload.full_name)
 
 
-@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_my_account(
+@router.post("/me/delete", response_model=MessageResponse)
+async def request_account_deletion(
     payload: DeleteAccountRequest,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    # Re-check identity: the logged-in session alone is not enough.
-    email_matches = payload.email.strip().lower() == user.email.lower()
-    if not email_matches or not verify_password(payload.password, user.hashed_password):
-        raise ForbiddenError("Email or password is incorrect")
+    """Delete account, step 1: check the email and password again, then email a
+    6-digit code to the account's address."""
+    await service.request_account_deletion(db, user, payload.email, payload.password)
+    return MessageResponse(message=f"We sent a 6-digit code to {user.email}. Enter it to delete your account.")
 
-    await service.deactivate_user(db, user)
+
+@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_my_account(
+    payload: ConfirmDeleteAccountRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Delete account, step 2: the 6-digit code from the email. The account is
+    closed and can no longer log in."""
+    await service.confirm_account_deletion(db, user, payload.code)
     return None
 
 

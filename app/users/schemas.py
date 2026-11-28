@@ -20,10 +20,16 @@ class UserUpdate(BaseModel):
 
 
 class DeleteAccountRequest(BaseModel):
-    """Deleting an account needs the email and password again, not just a
-    logged-in session, so a borrowed phone or a stray tap can't do it."""
+    """Step 1 of deleting an account: the email and password again, not just a
+    logged-in session, so a borrowed phone or a stray tap can't do it.
+    A 6-digit code is then emailed to the account's address."""
     email: str
     password: str
+
+
+class ConfirmDeleteAccountRequest(BaseModel):
+    """Step 2: the 6-digit code from the email."""
+    code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
 
 
 class ChangePasswordRequest(BaseModel):
